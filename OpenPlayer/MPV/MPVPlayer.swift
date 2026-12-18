@@ -100,7 +100,12 @@ final class MPVPlayer {
         setOption("sub-auto", "fuzzy")
         setOption("sub-codepage", "auto")
         setOption("subs-fallback", "yes")
-        setOption("demuxer-max-bytes", "150MiB")
+        // Read ahead ~30 s even for local files (mpv's default is ~1 s): a hard drive that stalls for
+        // a second or two, common with external HDDs and large remuxes, then doesn't pause playback.
+        setOption("cache", "yes")
+        setOption("cache-secs", "30")
+        setOption("demuxer-max-bytes", "400MiB")
+        setOption("demuxer-max-back-bytes", "50MiB")
         setOption("terminal", "no")
         #if DEBUG
         mpv_request_log_messages(handle, "warn")
