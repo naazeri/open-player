@@ -78,6 +78,7 @@ enum MainMenuBuilder {
         let menu = NSMenu(title: "File")
         menu.addItem(nativeAction(.openFile, target, "o", .command))
         menu.addItem(nativeAction(.openFolder, target, "o", [.command, .shift]))
+        menu.addItem(nativeAction(.openURL, target, "u", .command))
 
         let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         let recentMenu = NSMenu(title: "Open Recent")

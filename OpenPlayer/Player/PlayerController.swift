@@ -13,6 +13,9 @@ final class PlaybackState {
     var isMuted = false
     var speed = 1.0
     var hasVideo = false
+    var isStream = false
+    /// End of the downloaded part, in seconds (streams).
+    var bufferedUntil = 0.0
     var hasPrevious = false
     var hasNext = false
     var bookmarkPositions: [Double] = []
@@ -77,6 +80,16 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     private var atEnd = false
     private var upNextTimer: Timer?
     private var upNextIndex: Int?
+    /// Waits before each new try when a stream's connection drops (mpv's own retries follow each
+    /// other within milliseconds, which doesn't survive even a short outage).
+    private static let reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
+    private var reconnectAttempt = 0
+    private var reconnectPosition = 0.0
+    /// Where playback picked up after reconnecting; a few seconds from there the try counts as a success.
+    private var reconnectedAt: Double?
+    private var reconnectTimer: Timer?
+    private var isSeeking = false
+    private var isOutOfData = false
     /// mpv events that arrived before the window existed (the first file starts loading earlier).
     private var eventsBeforeWindow: [() -> Void] = []
 
@@ -145,6 +158,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     /// The one media file in `urls`, if that's all there is (the usual "open this file" case).
     private static func singleFile(_ urls: [URL]) -> URL? {
         guard urls.count == 1, let url = urls.first, !MediaTypes.isSubtitle(url) else { return nil }
+        if url.isStream { return url }
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue else { return nil }
         return url
@@ -242,6 +256,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         if old?.autoLoadSubtitles != value.autoLoadSubtitles {
             mpv.setString("sub-auto", value.autoLoadSubtitles ? "fuzzy" : "no")
         }
+        SubtitleLetterFix.isEnabled = value.persianSubtitleLetters
         if old?.subtitleFont != value.subtitleFont {
             mpv.setString("sub-font", value.subtitleFont.isEmpty ? "sans-serif" : value.subtitleFont)
         }
@@ -256,7 +271,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         let fileManager = FileManager.default
         func isDirectory(_ url: URL) -> Bool {
             var directory: ObjCBool = false
-            return fileManager.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
+            return !url.isStream && fileManager.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
         }
 
         if urls.count == 1, let url = urls.first {
@@ -279,7 +294,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         for url in urls {
             if isDirectory(url) {
                 items += FolderScanner.mediaFiles(in: url)
-            } else if MediaTypes.isMedia(url) {
+            } else if url.isStream || MediaTypes.isMedia(url) {
                 items.append(url)
             }
         }
@@ -291,6 +306,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     }
 
     private func setPlaylist(_ items: [URL], play index: Int, startAt: Double? = nil) {
+        saveResumePosition() // while the list still says which file the position belongs to
+        playlist.currentIndex = nil
         scanGeneration += 1
         pendingScan = nil
         afterScan = nil
@@ -299,6 +316,11 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     }
 
     func play(index: Int, startAt: Double? = nil) {
+        cancelReconnect()
+        load(index: index, startAt: startAt)
+    }
+
+    private func load(index: Int, startAt: Double?) {
         guard playlist.items.indices.contains(index) else { return }
         cancelUpNext()
         saveResumePosition()
@@ -329,10 +351,14 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         openingWatchdog?.invalidate()
         openingWatchdog = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             guard let self, self.currentURL == url, !self.state.isIdle else { return }
-            self.windowController?.showOpeningHint(fileName: url.lastPathComponent)
+            if !url.isStream { self.windowController?.showOpeningHint(fileName: url.lastPathComponent) }
         }
-        var command = ["loadfile", url.path, "replace"]
-        if let start { command += ["-1", "start=\(start)"] }
+        var command = ["loadfile", url.mediaKey, "replace"]
+        var options = start.map { ["start=\($0)"] } ?? []
+        // After running dry, collect a few seconds first instead of stuttering along.
+        if url.isStream { options.append("cache-pause-wait=3") }
+        if !options.isEmpty { command += ["-1", options.joined(separator: ",")] }
+        if settings.value.persianSubtitleLetters { SubtitleLetterFix.install() }
         Signpost.event("loadfile")
         mpv.command(command)
         mpv.setFlag("pause", false)
@@ -343,12 +369,15 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         state.isIdle = false
         state.position = start ?? 0
         state.duration = 0
+        state.isStream = url.isStream
+        state.bufferedUntil = 0
     }
 
     /// Window side of starting a file: title, markers, and bringing back a closed window.
     private func finishLoad(_ url: URL) {
         windowController.setTitle(for: url)
         windowController.showLoading()
+        windowController.setBusy(url.isStream ? (reconnectAttempt > 0 ? "Reconnecting…" : "Connecting…") : nil)
         refreshBookmarkMarkers()
         if windowController.isClosed { showWindow() }
         render()
@@ -362,6 +391,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
     /// Fills the playlist with the rest of `url`'s folder without delaying playback.
     private func scanFolder(around url: URL) {
+        guard !url.isStream else { return }
         scanGeneration += 1
         afterScan = nil
         let generation = scanGeneration
@@ -418,9 +448,11 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         openingWatchdog?.invalidate()
         openingWatchdog = nil
         windowController?.hideOpeningHint()
+        windowController?.setBusy(nil)
     }
 
     func closePlayback() {
+        cancelReconnect()
         stopOpeningWatchdog()
         cancelUpNext()
         closeSeekPreview()
@@ -447,6 +479,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
     /// The window was closed but the app keeps running: stop, and start fresh next time.
     private func resetAfterWindowClosed() {
+        cancelReconnect()
         stopOpeningWatchdog()
         cancelUpNext()
         closeSeekPreview()
@@ -487,6 +520,13 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         case "time-pos":
             guard let position = value.double else { return }
             state.position = position
+            if reconnectAttempt > 0, reconnectTimer == nil {
+                if let start = reconnectedAt {
+                    if abs(position - start) > 5 { cancelReconnect() } // back for good
+                } else {
+                    reconnectedAt = position
+                }
+            }
             if Date().timeIntervalSince(lastResumeSave) > 5 { saveResumePosition() }
             // time-pos changes every frame; redraw the bar about four times a second.
             if abs(position - lastRenderedPosition) < 0.25 { return }
@@ -498,6 +538,15 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             state.isMuted = value.bool ?? false
         case "speed":
             state.speed = value.double ?? 1
+        case "paused-for-cache", "seeking":
+            if name == "seeking" { isSeeking = value.bool ?? false } else { isOutOfData = value.bool ?? false }
+            updateBuffering()
+            return
+        case "demuxer-cache-time":
+            // Changes constantly while downloading; the bar only needs whole-second steps.
+            let end = value.double ?? 0
+            guard state.isStream, abs(end - state.bufferedUntil) >= 1 else { return }
+            state.bufferedUntil = end
         case "eof-reached":
             atEnd = value.bool ?? false
             if !atEnd {
@@ -512,6 +561,12 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         render()
     }
 
+    private func updateBuffering() {
+        // While opening (or reconnecting) that message stays until the file has loaded.
+        guard !state.isIdle, openingWatchdog == nil, reconnectTimer == nil else { return }
+        windowController.setBusy(isOutOfData || (isSeeking && state.isStream) ? "Buffering…" : nil)
+    }
+
     func mpvFileLoaded() {
         whenWindowReady { [weak self] in self?.handleFileLoaded() }
     }
@@ -519,8 +574,9 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     private func handleFileLoaded() {
         Signpost.event("fileLoaded")
         stopOpeningWatchdog()
-        if let url = currentURL, settings.value.lastPlayedPath != url.path {
-            settings.update { $0.lastPlayedPath = url.path }
+        updateBuffering() // may already have started
+        if let url = currentURL, settings.value.lastPlayedPath != url.mediaKey {
+            settings.update { $0.lastPlayedPath = url.mediaKey }
         }
         if let url = pendingRecentDocument, url == currentURL {
             pendingRecentDocument = nil
@@ -533,9 +589,9 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         state.hasVideo = currentHasVideo
         // The new video's size arrives with the next VIDEO_RECONFIG; at this point mpv may still
         // report the previous file's dimensions.
-        pendingResize = currentHasVideo
+        pendingResize = currentHasVideo && reconnectAttempt == 0
         if !currentHasVideo { windowController.setMode(.audio) }
-        if currentHasVideo, let url = currentURL {
+        if currentHasVideo, let url = currentURL, !url.isStream {
             // Later, so the extra decoder doesn't compete with the first frames for CPU and disk.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self, self.currentURL == url else { return }
@@ -574,17 +630,25 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     }
 
     private func handleEndFile(_ reason: MPVEndReason) {
-        if case .redirect = reason {} else { stopOpeningWatchdog() }
         switch reason {
         case .eof:
+            stopOpeningWatchdog()
             // With keep-open the end normally arrives as `eof-reached`; this is a fallback.
             handleEndOfFile()
         case .error(let message):
-            let name = currentURL?.lastPathComponent ?? "file"
+            stopOpeningWatchdog()
+            let name = currentURL?.mediaName ?? "file"
+            let isStream = currentURL?.isStream ?? false
+            if reconnectAttempt > 0 { return reconnectLater() }
             finishPlayback()
-            showError("Can't play “\(name)”: \(message)")
+            if isStream {
+                showStreamError("Can't open “\(name)”", "Check the link and your internet connection. Links to a web page, "
+                                + "and download links that have expired, can't be played.\n\n(\(message))")
+            } else {
+                showError("Can't play “\(name)”: \(message)")
+            }
         case .stop, .quit, .redirect:
-            break
+            break // also the previous file's end when the next one replaces it
         }
     }
 
@@ -597,7 +661,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         case "op-action":
             if args.count > 1, let action = PlayerAction(rawValue: args[1]) { perform(action) }
         case "op-open":
-            open(args.dropFirst().map { URL(fileURLWithPath: $0) })
+            open(args.dropFirst().map(MediaLocation.url(key:)))
         case "op-key":
             guard args.count > 2, let combo = KeyCombo(string: args[2]) else { return }
             var flags: NSEvent.ModifierFlags = []
@@ -659,8 +723,77 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     private func handleEndOfFile() {
         guard !endHandled else { return }
         endHandled = true
+        if connectionLost {
+            reconnectPosition = state.duration > 0 ? state.position : 0 // live: just join again
+            return reconnectLater()
+        }
         if let url = currentURL { bookmarks.store.clearResumePosition(path: BookmarkService.key(for: url)) }
         whenScanned { [weak self] in self?.playNextAfterEnd() }
+    }
+
+    /// mpv reports a connection that didn't come back like the end of the file. A real end has
+    /// read (nearly) all of it; the time isn't reliable, durations of MP3 streams are estimates.
+    private var connectionLost: Bool {
+        guard state.isStream else { return false }
+        if let size = mpv.getInt("file-size"), size > 0, let read = mpv.getInt("stream-pos") {
+            return Double(read) < Double(size) * 0.98
+        }
+        // Radio and cameras have no end of their own.
+        if currentURL?.scheme?.lowercased() == "rtsp" || mpv.getString("metadata/by-key/icy-name") != nil { return true }
+        // Segmented streams (.m3u8) have no size, but an exact duration.
+        return state.duration > 0 && state.position < state.duration - 15
+    }
+
+    /// Tries the stream again from where it stopped, a few times with growing pauses.
+    private func reconnectLater() {
+        reconnectTimer?.invalidate()
+        guard reconnectAttempt < Self.reconnectDelays.count, playlist.currentIndex != nil else {
+            let name = currentURL?.mediaName ?? "stream"
+            let position = reconnectPosition
+            if settings.value.resumePlayback, position >= 5, let url = currentURL {
+                bookmarks.store.saveResumePosition(path: BookmarkService.key(for: url), position: position, duration: nil)
+            }
+            mpv.command(["stop"])
+            finishPlayback()
+            return showStreamError("The connection was lost", "“\(name)” stopped at \(TimeFormat.long(position)).",
+                                   startAt: position)
+        }
+        windowController.setBusy("Reconnecting…")
+        let timer = Timer(timeInterval: Self.reconnectDelays[reconnectAttempt], repeats: false) { [weak self] _ in
+            self?.reconnectNow()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        reconnectTimer = timer
+        reconnectAttempt += 1
+    }
+
+    private func reconnectNow() {
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+        reconnectedAt = nil
+        guard let index = playlist.currentIndex else { return }
+        load(index: index, startAt: reconnectPosition > 0 ? reconnectPosition : nil)
+    }
+
+    private func cancelReconnect() {
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+        reconnectAttempt = 0
+        reconnectedAt = nil
+    }
+
+    private func showStreamError(_ title: String, _ message: String, startAt: Double? = nil) {
+        let index = playlist.currentIndex
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Cancel")
+        runSheet(alert) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, self.state.isIdle, let index else { return }
+            self.play(index: index, startAt: startAt)
+        }
     }
 
     private func playNextAfterEnd() {
@@ -682,7 +815,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         cancelUpNext()
         upNextIndex = index
         var seconds = settings.value.nextFileCountdownSeconds
-        windowController.showUpNext(fileName: playlist.items[index].lastPathComponent, seconds: seconds)
+        windowController.showUpNext(fileName: playlist.items[index].mediaName, seconds: seconds)
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
             seconds -= 1
@@ -711,7 +844,9 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     }
 
     private func finishPlayback() {
+        cancelReconnect()
         closeSeekPreview()
+        windowController.setBusy(nil)
         mpv.setFlag("pause", true) // see resetAfterWindowClosed
         state.isIdle = true
         state.isPaused = true
@@ -787,6 +922,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
         case .openFile: promptOpen(directories: false)
         case .openFolder: promptOpen(directories: true)
+        case .openURL: promptOpenURL()
         case .closePlayback: closePlayback()
         case .preferences: onShowSettings?()
         case .playlist: onTogglePlaylist?()
@@ -799,7 +935,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     /// Moving: a fast keyframe frame. Resting for a moment: the exact frame.
     private func hoverSeekBar(time: Double?, x: CGFloat) {
         previewRestTimer?.invalidate()
-        guard let time, currentHasVideo, !state.isIdle, let url = currentURL else {
+        guard let time, currentHasVideo, !state.isIdle, let url = currentURL, !url.isStream else {
             previewTime = nil
             windowController.hideSeekPreview()
             return
@@ -835,13 +971,15 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
                 play(index: index)
             } else if let path = settings.value.lastPlayedPath {
                 // Empty player (just launched, or its window was closed): play the last file again.
-                open([URL(fileURLWithPath: path)])
+                open([MediaLocation.url(key: path)])
             }
             return
         }
+        if reconnectTimer != nil { return reconnectNow() }
         if atEnd {
             // mpv stays paused at the end of a file (keep-open): play it again from the start.
             cancelUpNext()
+            cancelReconnect()
             endHandled = false
             mpv.commandString("seek 0 absolute")
             mpv.setFlag("pause", false)
@@ -913,7 +1051,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         guard let url = currentURL else { return }
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         let stamp = TimeFormat.long(state.position).replacingOccurrences(of: ":", with: "-")
-        let target = desktop.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent) \(stamp).jpg")
+        let name = url.mediaTitle.replacingOccurrences(of: "/", with: "-")
+        let target = desktop.appendingPathComponent("\(name) \(stamp).jpg")
         let ok = mpv.command(["screenshot-to-file", target.path, "video"]) >= 0
         mpv.showText(ok ? "Frame saved to Desktop" : "Couldn't save the frame")
     }
@@ -967,14 +1106,19 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
     func jump(to bookmark: Bookmark) {
         if let url = currentURL, BookmarkService.key(for: url) == bookmark.path, !state.isIdle {
+            if reconnectTimer != nil {
+                reconnectPosition = bookmark.seconds
+                return reconnectNow()
+            }
             mpv.command(["seek", String(bookmark.seconds), "absolute+exact"])
             mpv.showText(bookmark.displayTitle)
             return
         }
-        guard FileManager.default.fileExists(atPath: bookmark.path) else {
+        let url = MediaLocation.url(key: bookmark.path)
+        guard url.isStream || FileManager.default.fileExists(atPath: bookmark.path) else {
             return showError("“\(URL(fileURLWithPath: bookmark.path).lastPathComponent)” was not found.\nIs its drive connected?\n\n\(bookmark.path)")
         }
-        open([URL(fileURLWithPath: bookmark.path)], startAt: bookmark.seconds)
+        open([url], startAt: bookmark.seconds)
     }
 
     func promptRename(_ bookmark: Bookmark) {
@@ -982,7 +1126,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
         let alert = NSAlert()
         alert.messageText = "Rename Bookmark"
-        alert.informativeText = "\(URL(fileURLWithPath: bookmark.path).lastPathComponent) at \(TimeFormat.long(bookmark.seconds))"
+        alert.informativeText = "\(MediaLocation.url(key: bookmark.path).mediaName) at \(TimeFormat.long(bookmark.seconds))"
         alert.accessoryView = field
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
@@ -1046,10 +1190,34 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         }
     }
 
+    private func promptOpenURL() {
+        // Already copied the link? Then Return is enough.
+        let copied = NSPasteboard.general.string(forType: .string).flatMap(MediaLocation.stream(from:))
+        let field = NSTextField(string: copied?.absoluteString ?? "")
+        field.placeholderString = "https://example.com/movie.mp4"
+        field.frame = NSRect(x: 0, y: 0, width: 420, height: 24)
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        let alert = NSAlert()
+        alert.messageText = "Open URL"
+        alert.informativeText = "A direct link to a video or audio file, or a live stream (.m3u8)."
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Play")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        runSheet(alert) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            guard let url = MediaLocation.stream(from: field.stringValue) else {
+                return self.showError("That isn't a link Open Player can open. It has to start with http:// or https://.")
+            }
+            self.open([url])
+        }
+    }
+
     private func promptLoadSubtitle() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = MediaTypes.subtitles.compactMap { UTType(filenameExtension: $0) }
-        panel.directoryURL = currentURL?.deletingLastPathComponent()
+        if let url = currentURL, !url.isStream { panel.directoryURL = url.deletingLastPathComponent() }
         if let window = windowController.window {
             panel.beginSheetModal(for: window) { [weak self] response in
                 if response == .OK, let url = panel.url { self?.loadSubtitle(url) }
@@ -1058,8 +1226,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     }
 
     private func loadSubtitle(_ url: URL) {
-        mpv.command(["sub-add", url.path, "select"])
-        mpv.showText("Subtitle: \(url.lastPathComponent)")
+        mpv.command(["sub-add", url.mediaKey, "select"])
+        mpv.showText("Subtitle: \(url.mediaName)")
     }
 
     private func runSheet(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
@@ -1091,6 +1259,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         menu.autoenablesItems = false
         add(.openFile)
         add(.openFolder)
+        add(.openURL)
         menu.addItem(.separator())
         add(.playPause, enabled: !state.isIdle || !playlist.items.isEmpty || settings.value.lastPlayedPath != nil)
         add(.addBookmark, enabled: !state.isIdle)
@@ -1116,9 +1285,11 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
     private func saveResumePosition() {
         lastResumeSave = Date()
-        guard settings.value.resumePlayback, let url = currentURL, !state.isIdle else { return }
+        // While reconnecting, positions are those of a try that may fail; the saved one is right.
+        guard settings.value.resumePlayback, let url = currentURL, !state.isIdle, reconnectAttempt == 0 else { return }
         let key = BookmarkService.key(for: url)
         let position = state.position, duration = state.duration
+        if url.isStream && duration <= 0 { return } // live: there is nothing to go back to
         if duration > 0 && (position < 5 || position > duration - 10) {
             bookmarks.store.clearResumePosition(path: key)
         } else if position >= 5 {
@@ -1140,7 +1311,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             self.lastRenderedPosition = self.state.position
             guard self.windowController != nil else { return }
             self.windowController.controlBar.update(state: self.state)
-            self.nowPlaying?.update(title: self.currentURL?.deletingPathExtension().lastPathComponent,
+            self.nowPlaying?.update(title: self.currentURL?.mediaTitle,
                                     duration: self.state.duration, position: self.state.position,
                                     paused: self.state.isPaused, idle: self.state.isIdle, speed: self.state.speed)
         }

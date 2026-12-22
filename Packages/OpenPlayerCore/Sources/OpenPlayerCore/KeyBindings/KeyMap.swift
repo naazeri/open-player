@@ -117,6 +117,7 @@ public enum DefaultKeyMap {
             .showInfo: [KeyCombo(K.tab)],
             .openFile: [KeyCombo(K.o, ctrl), KeyCombo(K.f3)],
             .openFolder: [KeyCombo(K.f2)],
+            .openURL: [KeyCombo(K.u, ctrl)],
             .closePlayback: [KeyCombo(K.f4)],
             .preferences: [KeyCombo(K.f5)],
             .playlist: [KeyCombo(K.f6)],

@@ -50,6 +50,9 @@ final class MPVPlayer {
         ("idle-active", MPV_FORMAT_FLAG),
         ("sub-delay", MPV_FORMAT_DOUBLE),
         ("eof-reached", MPV_FORMAT_FLAG),
+        ("paused-for-cache", MPV_FORMAT_FLAG),
+        ("seeking", MPV_FORMAT_FLAG),
+        ("demuxer-cache-time", MPV_FORMAT_DOUBLE),
     ]
 
     /// Built-in mpv scripts the app doesn't use. Playback waits until every loaded script has
@@ -106,6 +109,9 @@ final class MPVPlayer {
         setOption("cache-secs", "30")
         setOption("demuxer-max-bytes", "400MiB")
         setOption("demuxer-max-back-bytes", "50MiB")
+        setOption("network-timeout", "20")
+        // Links opened 2-4 times faster than with HTTP/2 on two of three servers tested, no slower on the third.
+        setOption("curl-http-version", "1.1")
         setOption("terminal", "no")
         #if DEBUG
         mpv_request_log_messages(handle, "warn")

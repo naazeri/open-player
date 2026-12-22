@@ -37,6 +37,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Empty means mpv's default font.
     public var subtitleFont = ""
     public var subtitleScale = 1.0
+    /// Shows the Arabic ي and ك in Persian subtitles as ی and ک.
+    public var persianSubtitleLetters = true
 
     // Bookmarks
     /// Create a `.pbf` next to files that don't have one yet. Existing `.pbf` files are always kept in sync.
@@ -63,7 +65,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case seekSteps, preciseSeeking, keyRepeatDelay, keyRepeatInterval, keyOverrides
         case volumeStep, volume, speedStep, mouseWheelVolume
         case resumePlayback, resizeWindowToVideo, playlistScope, hardwareDecoding
-        case autoLoadSubtitles, subtitleEncoding, subtitleFont, subtitleScale
+        case autoLoadSubtitles, subtitleEncoding, subtitleFont, subtitleScale, persianSubtitleLetters
         case createPBFFiles
         case checkForUpdates
         case keepRunningAfterClose
@@ -95,6 +97,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         subtitleEncoding = value(.subtitleEncoding, d.subtitleEncoding)
         subtitleFont = value(.subtitleFont, d.subtitleFont)
         subtitleScale = value(.subtitleScale, d.subtitleScale)
+        persianSubtitleLetters = value(.persianSubtitleLetters, d.persianSubtitleLetters)
         createPBFFiles = value(.createPBFFiles, d.createPBFFiles)
         checkForUpdates = value(.checkForUpdates, d.checkForUpdates)
         keepRunningAfterClose = value(.keepRunningAfterClose, d.keepRunningAfterClose)

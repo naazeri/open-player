@@ -23,8 +23,8 @@ public struct BookmarkedFile: Hashable, Sendable {
     /// Sorted by position.
     public var bookmarks: [Bookmark]
 
-    public var url: URL { URL(fileURLWithPath: path) }
-    public var fileName: String { url.lastPathComponent }
+    public var url: URL { MediaLocation.url(key: path) }
+    public var fileName: String { url.mediaName }
 }
 
 /// Central store for bookmarks and resume positions.

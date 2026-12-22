@@ -22,7 +22,7 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
     case cycleAudio, audioDelayDown, audioDelayUp, audioDelayReset
     case windowSizeHalf, windowSizeNormal, windowSizeOneAndHalf, windowSizeDouble
     case stayOnTop, showInfo
-    case openFile, openFolder, closePlayback
+    case openFile, openFolder, openURL, closePlayback
     case preferences, playlist, saveFrame
 
     public enum Category: String, CaseIterable, Sendable {
@@ -52,7 +52,7 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .toggleFullscreen, .exitFullscreen, .windowSizeHalf, .windowSizeNormal, .windowSizeOneAndHalf,
              .windowSizeDouble, .stayOnTop, .showInfo:
             return .window
-        case .openFile, .openFolder, .closePlayback, .preferences, .playlist:
+        case .openFile, .openFolder, .openURL, .closePlayback, .preferences, .playlist:
             return .app
         }
     }
@@ -109,6 +109,7 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .showInfo: return "Show Playback Info"
         case .openFile: return "Open File…"
         case .openFolder: return "Open Folder…"
+        case .openURL: return "Open URL…"
         case .closePlayback: return "Close Playback"
         case .preferences: return "Settings…"
         case .playlist: return "Playlist"

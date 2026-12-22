@@ -82,11 +82,11 @@ private struct PlaylistView: View {
             Image(systemName: isCurrent ? "play.fill" : (MediaTypes.kind(of: url) == .audio ? "music.note" : "film"))
                 .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
                 .frame(width: 16)
-            Text(url.lastPathComponent)
+            Text(url.mediaName)
                 .fontWeight(isCurrent ? .bold : .regular)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .help(url.path)
+        .help(url.mediaKey)
     }
 }

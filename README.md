@@ -38,6 +38,9 @@
   last frame (length adjustable, or turn it off, in Settings).
 - **Smart window.** The window takes the video's resolution (scaled to fit your screen). Audio
   files get a compact player bar instead of a black box.
+- **Streaming.** **File → Open URL…** (⌘U or Ctrl+U) plays direct links to video and audio files and
+  `.m3u8` streams: a copied link is filled in, about 30 seconds are buffered ahead, and a dropped
+  connection is picked up again where it stopped. Resume and bookmarks work for links too.
 - **Media keys.** Headphone and keyboard play/pause, next and previous control the player, and the
   current file appears in Control Center's Now Playing.
 - **Resume.** Every file continues where you stopped watching. Pressing Play in an empty player
@@ -55,6 +58,7 @@
   next file starts almost instantly (turn this off in **Settings → General** to quit on close).
 - **Subtitles.** Same-name subtitles load automatically, with encoding auto-detection
   (Windows-1256 can be forced for older Persian/Arabic `.srt` files), and adjustable font and size.
+  Arabic ي/ك in Persian subtitles are shown as ی/ک (can be turned off; Arabic subtitles stay as they are).
 - **Fast and efficient.** Built on [mpv](https://mpv.io) with VideoToolbox hardware decoding.
   Plays practically every format: MKV, MP4, AVI, WebM, HEVC, AV1, FLAC, and many more.
 - **Backup.** Export settings, shortcuts, bookmarks and resume positions to one file and import
@@ -104,7 +108,7 @@ To make it your default player, select a video in Finder, press **⌘I**, choose
 | Audio track / audio sync | Alt+A / Shift+, Shift+. |
 | Window size 0.5× / 1× / 1.5× / 2× | 1 / 2 / 3 / 4 |
 | Stay on top / playback info | Ctrl+T / Tab |
-| Open file / open folder / close | Ctrl+O, F3, ⌘O / F2 / F4 |
+| Open file / open folder / open URL / close | Ctrl+O, F3, ⌘O / F2 / Ctrl+U, ⌘U / F4 |
 | Settings / playlist | F5, ⌘, / F6 |
 | Save the current frame to the Desktop | Ctrl+E |
 
@@ -131,7 +135,7 @@ For Xcode, run `xcodegen generate` and open `OpenPlayer.xcodeproj`.
 
 ```
 OpenPlayer/                   macOS app (AppKit + SwiftUI)
-  MPV/                        libmpv wrapper, OpenGL video layer, thumbnail grabber
+  MPV/                        libmpv wrapper, OpenGL video layer, thumbnails, subtitle letter fix
   Player/                     window, control bar, seek bar, keyboard handling
   Bookmarks/                  H menu, bookmark manager, .pbf sync
   Settings/                   settings window, backup

@@ -44,7 +44,7 @@ final class BookmarkMenuBuilder: NSObject {
 
         for file in files {
             let fileItem = NSMenuItem(title: file.fileName, action: nil, keyEquivalent: "")
-            let exists = FileManager.default.fileExists(atPath: file.path)
+            let exists = file.url.isStream || FileManager.default.fileExists(atPath: file.path)
             let isCurrent = file.path == currentPath
             let font = isCurrent ? NSFont.menuFont(ofSize: 0).bold : NSFont.menuFont(ofSize: 0)
             var attributes: [NSAttributedString.Key: Any] = [.font: font]

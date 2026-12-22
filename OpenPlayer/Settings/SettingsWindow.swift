@@ -195,6 +195,11 @@ private struct SubtitlesTab: View {
                 Text("Old Persian .srt files are often Windows-1256. Choose it if auto-detect shows garbled text.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Persian") {
+                Toggle("Show Arabic ي / ك as Persian ی / ک", isOn: $store.value.persianSubtitleLetters)
+                Text("Only in Persian subtitles; Arabic ones stay unchanged. Applies from the next file you open.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Appearance") {
                 Picker("Font", selection: $store.value.subtitleFont) {
                     Text("Default").tag("")

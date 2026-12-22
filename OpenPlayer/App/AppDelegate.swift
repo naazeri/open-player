@@ -41,8 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         backup.onImported = { [weak self] in self?.player?.bookmarks.onChange?() }
 
         let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-            .map { URL(fileURLWithPath: $0) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
+            .map { MediaLocation.url(key: $0) }
+            .filter { $0.isStream || FileManager.default.fileExists(atPath: $0.path) }
         if !arguments.isEmpty { makePlayer(initialURLs: arguments) }
     }
 

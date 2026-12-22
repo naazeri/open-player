@@ -260,6 +260,79 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(roundTrip.lastPlayedPath, "/Users/me/Movies/فیلم.mkv")
     }
 
+    func testPersianSubtitleLetters() {
+        var persian = PersianLetters()
+        XCTAssertEqual(persian.convert("نابودی اکوسیستم‌ها در اواسط دهه‌ي 2020"), "نابودی اکوسیستم‌ها در اواسط دهه‌ی 2020")
+        XCTAssertEqual(persian.convert("{\\i1}كتاب\\Nعلي ٤٥٦"), "{\\i1}کتاب\\Nعلی ۴۵۶")
+
+        // Typed entirely on an Arabic keyboard: recognised by its words.
+        var allArabicKeys = PersianLetters()
+        XCTAssertEqual(allArabicKeys.convert("اين كتاب را براي شما خريدم"), "این کتاب را برای شما خریدم")
+
+        var arabic = PersianLetters()
+        for line in ["هذا هو الكتاب الذي أريده", "في المدينة الكبيرة", "مرحبا يا كريم"] {
+            XCTAssertEqual(arabic.convert(line), line)
+        }
+        // A Persian letter in a name doesn't turn an Arabic track Persian.
+        XCTAssertEqual(arabic.convert("إلى پاريس في الليل"), "إلى پاريس في الليل")
+
+        var opening = PersianLetters()
+        XCTAssertEqual(opening.convert("مرحبا يا كريم، اسمي پژمان"), "مرحبا يا كريم، اسمي پژمان")
+
+        // Style names and tags have to keep matching what the file defines.
+        var event = PersianLetters()
+        let line = Array("0,0,كتاب,,0,0,0,,{\\fnكوفي}اين كتاب, چي".utf8)
+        let converted = line.withUnsafeBytes { event.convertEvent($0) }
+        XCTAssertEqual(converted.map { String(decoding: $0, as: UTF8.self) }, "0,0,كتاب,,0,0,0,,{\\fnكوفي}این کتاب, چی")
+
+        var english = PersianLetters()
+        XCTAssertEqual(english.convert("Café — hello"), "Café — hello")
+    }
+
+    func testPersianSubtitleLettersSettingDefaultsOnAndPersists() throws {
+        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).persianSubtitleLetters)
+        var settings = AppSettings()
+        settings.persianSubtitleLetters = false
+        XCTAssertFalse(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)).persianSubtitleLetters)
+    }
+
+    func testStreamLinks() throws {
+        let link = "https://dl.example.com/music/Modern%20Talking%20-%20Angies%20Heart%20%5BSite%5D.mp3"
+        let url = try XCTUnwrap(MediaLocation.stream(from: "  \(link)\n"))
+        XCTAssertEqual(url.mediaKey, link)
+        XCTAssertEqual(url.mediaName, "Modern Talking - Angies Heart [Site].mp3")
+        XCTAssertEqual(url.mediaTitle, "Modern Talking - Angies Heart [Site]")
+        XCTAssertEqual(MediaLocation.url(key: link), url)
+
+        // Typed with spaces or Persian letters; percent-encoding that is already there stays.
+        XCTAssertEqual(MediaLocation.stream(from: "http://a.com/a b/فیلم.mkv")?.mediaName, "فیلم.mkv")
+        XCTAssertEqual(MediaLocation.stream(from: "https://a.com/v.mp4?t=a%2Bb&e=1")?.mediaKey, "https://a.com/v.mp4?t=a%2Bb&e=1")
+        XCTAssertEqual(MediaLocation.stream(from: "https://live.example.com")?.mediaName, "live.example.com")
+
+        // Half-encoded links: only the missing part is encoded.
+        XCTAssertEqual(MediaLocation.stream(from: "https://a.com/Song%20Name [Site] 100%.mp3?t=a%2Bb&n=ف")?.mediaKey,
+                       "https://a.com/Song%20Name%20%5BSite%5D%20100%25.mp3?t=a%2Bb&n=%D9%81")
+
+        let script = MediaLocation.stream(from: "https://cdn.a.com/?s=11&f=film4/2025/First_Steps_720p.co_Dub.mp4")
+        XCTAssertEqual(script?.mediaName, "First_Steps_720p.co_Dub.mp4")
+        XCTAssertEqual(script?.mediaTitle, "First_Steps_720p.co_Dub")
+
+        for text in ["", "hello", "/Users/me/a.mp4", "file:///etc/passwd", "ftp://a.com/x", "https://", "https://a.com\nhttps://b.com"] {
+            XCTAssertNil(MediaLocation.stream(from: text), text)
+        }
+        XCTAssertEqual(MediaLocation.url(key: "/Movies/a.mkv").mediaKey, "/Movies/a.mkv")
+        XCTAssertFalse(MediaLocation.url(key: "/Movies/a.mkv").isStream)
+    }
+
+    func testBookmarksOfStreamKeepTheirLink() throws {
+        let store = try LibraryStore(path: ":memory:")
+        let link = "https://a.com/x/My%20Film.mp4?token=1"
+        _ = try store.addBookmark(path: link, positionMs: 5000, thumbnail: nil)
+        let file = try XCTUnwrap(store.bookmarkedFiles().first)
+        XCTAssertEqual(file.url.absoluteString, link)
+        XCTAssertEqual(file.fileName, "My Film.mp4")
+    }
+
     func testSpeedSteps() {
         // Label click: 1.0 → 1.25 → 1.5 → 1.75 → 2.0 → 1.0
         var speed = 1.0

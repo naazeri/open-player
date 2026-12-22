@@ -5,6 +5,8 @@ import OpenPlayerCore
 final class SeekBar: NSView {
     var duration: Double = 0 { didSet { if duration != oldValue { needsDisplay = true } } }
     var position: Double = 0 { didSet { if !isDragging && position != oldValue { needsDisplay = true } } }
+    /// How far a stream has been downloaded; drawn as a lighter part of the track.
+    var bufferedUntil: Double = 0 { didSet { if bufferedUntil != oldValue { needsDisplay = true } } }
     /// Bookmark positions in seconds.
     var markers: [Double] = [] { didSet { if markers != oldValue { needsDisplay = true } } }
     /// Called while dragging (`final == false`) and on release (`final == true`).
@@ -110,6 +112,13 @@ final class SeekBar: NSView {
         let track = trackRect
         NSColor.white.withAlphaComponent(0.22).setFill()
         NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+
+        if bufferedUntil > position, duration > 0 {
+            var buffered = track
+            buffered.size.width = x(forTime: bufferedUntil) - track.minX
+            NSColor.white.withAlphaComponent(0.3).setFill()
+            NSBezierPath(roundedRect: buffered, xRadius: 2, yRadius: 2).fill()
+        }
 
         let current = isDragging ? dragPosition : position
         let progressX = x(forTime: current)

@@ -16,6 +16,8 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
     private let playPauseFlash = PlayPauseFlash()
     private let fastForwardBadge = FastForwardBadge()
     private let seekPreview = SeekPreviewView()
+    private let busyBadge = BusyBadge()
+    private var busyTimer: Timer?
     private let openingHint = NSStackView()
     private let openingHintLabel = NSTextField(wrappingLabelWithString: "")
     private let contentContainer = PlayerContentView()
@@ -86,7 +88,7 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
         placeholder.font = .systemFont(ofSize: 15)
         placeholder.maximumNumberOfLines = 0
 
-        for view in [videoView, playPauseFlash, fastForwardBadge, placeholder, controlBar, upNext] as [NSView] {
+        for view in [videoView, playPauseFlash, fastForwardBadge, busyBadge, placeholder, controlBar, upNext] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentContainer.addSubview(view)
         }
@@ -107,6 +109,8 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
             playPauseFlash.bottomAnchor.constraint(equalTo: videoView.bottomAnchor),
             fastForwardBadge.centerXAnchor.constraint(equalTo: videoView.centerXAnchor),
             fastForwardBadge.topAnchor.constraint(equalTo: videoView.topAnchor, constant: 16),
+            busyBadge.centerXAnchor.constraint(equalTo: videoView.centerXAnchor),
+            busyBadge.centerYAnchor.constraint(equalTo: videoView.centerYAnchor),
             upNext.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
             upNext.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             upNext.topAnchor.constraint(equalTo: contentContainer.topAnchor),
@@ -319,6 +323,23 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
         openingHint.isHidden = false
     }
 
+    /// "Connecting…" / "Buffering…" over the video and next to the title (the audio window has no
+    /// picture); nil hides it. Short waits don't show, so it never flashes.
+    func setBusy(_ text: String?) {
+        busyTimer?.invalidate()
+        busyTimer = nil
+        guard let text else {
+            busyBadge.show(nil)
+            window?.subtitle = ""
+            return
+        }
+        busyTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.busyBadge.show(self.mode == .audio ? nil : text)
+            self.window?.subtitle = text
+        }
+    }
+
     func hideOpeningHint() {
         openingHint.isHidden = true
     }
@@ -330,8 +351,8 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
 
     func setTitle(for url: URL?) {
         guard let window else { return }
-        window.title = url?.lastPathComponent ?? "Open Player"
-        window.representedURL = url
+        window.title = url?.mediaName ?? "Open Player"
+        window.representedURL = url?.isStream == true ? nil : url
     }
 
     func toggleFullscreen() {
@@ -446,7 +467,7 @@ final class PlayerContentView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL, .URL, .string])
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -470,17 +491,21 @@ final class PlayerContentView: NSView {
 
     // MARK: Drag and drop
 
-    private func fileURLs(from info: NSDraggingInfo) -> [URL] {
+    /// Dropped files, or a link dragged from a browser or as text.
+    private func mediaURLs(from info: NSDraggingInfo) -> [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        return info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        let files = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        if !files.isEmpty { return files }
+        let text = info.draggingPasteboard.string(forType: .URL) ?? info.draggingPasteboard.string(forType: .string)
+        return text.flatMap(MediaLocation.stream(from:)).map { [$0] } ?? []
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        fileURLs(from: sender).isEmpty ? [] : .copy
+        mediaURLs(from: sender).isEmpty ? [] : .copy
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = fileURLs(from: sender)
+        let urls = mediaURLs(from: sender)
         guard !urls.isEmpty else { return false }
         onDrop?(urls)
         return true

@@ -182,3 +182,46 @@ final class SeekPreviewView: NSView {
         label.frame = NSRect(x: 0, y: 0, width: bounds.width, height: Self.labelHeight)
     }
 }
+
+/// "Connecting…" / "Buffering…" with a spinner, in the middle of the video.
+final class BusyBadge: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let spinner = NSProgressIndicator()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        appearance = NSAppearance(named: .darkAqua)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        layer?.cornerRadius = 20
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.textColor = .white
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        let stack = NSStackView(views: [spinner, label])
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 18)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(equalToConstant: 40),
+        ])
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil } // never takes clicks
+
+    /// nil hides the badge.
+    func show(_ text: String?) {
+        isHidden = text == nil
+        label.stringValue = text ?? ""
+        if text == nil { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
+    }
+}
