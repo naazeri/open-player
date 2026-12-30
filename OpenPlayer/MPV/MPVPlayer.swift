@@ -49,6 +49,8 @@ final class MPVPlayer {
         ("speed", MPV_FORMAT_DOUBLE),
         ("idle-active", MPV_FORMAT_FLAG),
         ("sub-delay", MPV_FORMAT_DOUBLE),
+        ("sid", MPV_FORMAT_STRING),
+        ("sub-visibility", MPV_FORMAT_FLAG),
         ("eof-reached", MPV_FORMAT_FLAG),
         ("paused-for-cache", MPV_FORMAT_FLAG),
         ("seeking", MPV_FORMAT_FLAG),

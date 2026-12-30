@@ -248,6 +248,12 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         windowController.onDropURLs = { [weak self] urls in self?.open(urls) }
         windowController.onWillClose = { [weak self] in self?.windowDidClose() }
         windowController.keepsRunningOnClose = { [weak self] in self?.settings.value.keepRunningAfterClose ?? false }
+        windowController.onAudioPictureChange = { [weak self] visible in
+            // mpv draws subtitles without a video only into a forced window. There their size must not
+            // follow the window's height, which is small.
+            self?.mpv.setString("force-window", visible ? "yes" : "no")
+            for option in ["sub-scale-by-window", "osd-scale-by-window"] { self?.mpv.setString(option, visible ? "no" : "yes") }
+        }
         windowController.onResignKey = { [weak self] in self?.keyHandler.stopRepeating() }
         windowController.contextMenuProvider = { [weak self] in self?.makeContextMenu() ?? NSMenu() }
     }
@@ -564,6 +570,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             state.isMuted = value.bool ?? false
         case "speed":
             state.speed = value.double ?? 1
+        case "sid", "sub-visibility":
+            updateAudioSubtitles()
         case "paused-for-cache", "seeking":
             if name == "seeking" { isSeeking = value.bool ?? false } else { isOutOfData = value.bool ?? false }
             updateBuffering()
@@ -585,6 +593,12 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             return
         }
         render()
+    }
+
+    private func updateAudioSubtitles() {
+        // While a file opens there is briefly no subtitle; the window shouldn't jump for that.
+        guard !state.isIdle, openingWatchdog == nil, !currentHasVideo else { return }
+        windowController.showAudioSubtitles(mpv.getInt("sid") != nil && mpv.getFlag("sub-visibility") == true)
     }
 
     private func updateBuffering() {
@@ -617,7 +631,10 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         // The new video's size arrives with the next VIDEO_RECONFIG; at this point mpv may still
         // report the previous file's dimensions.
         pendingResize = currentHasVideo && reconnectAttempt == 0
-        if !currentHasVideo { windowController.setMode(.audio) }
+        if !currentHasVideo {
+            windowController.setMode(.audio)
+            updateAudioSubtitles()
+        }
         if currentHasVideo, let url = currentURL, !url.isStream {
             // Later, so the extra decoder doesn't compete with the first frames for CPU and disk.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in

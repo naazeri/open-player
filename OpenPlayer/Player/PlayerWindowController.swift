@@ -34,6 +34,15 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
     private(set) var isClosed = false
     private var closeAfterLeavingFullscreen = false
 
+    /// The audio window is just the bar, unless subtitles need room above it or the user made it taller.
+    private var videoBottom: NSLayoutConstraint!
+    private var showsAudioSubtitles = false
+    private var grewForSubtitles = false
+    private static let audioHeightKey = "AudioWindowSubtitleHeight"
+    /// Whether the audio window has room for subtitles above the bar.
+    private(set) var hasAudioPicture = false
+    var onAudioPictureChange: ((Bool) -> Void)?
+
     var onUpNextCancel: (() -> Void)?
     var onUpNextPlayNow: (() -> Void)?
     var isShowingUpNext: Bool { !upNext.isHidden }
@@ -92,11 +101,12 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentContainer.addSubview(view)
         }
+        videoBottom = videoView.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor)
         NSLayoutConstraint.activate([
+            videoBottom,
             videoView.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
             videoView.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             videoView.topAnchor.constraint(equalTo: contentContainer.topAnchor),
-            videoView.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
             placeholder.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor, constant: -ControlBar.windowHeight / 2),
             // A floating bar, inset from the window edges.
@@ -161,6 +171,13 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         let previous = mode
         mode = newMode
+        // In the audio window the bar never hides, so subtitles go above it.
+        videoBottom.constant = newMode == .audio ? -ControlBar.windowHeight : 0
+        if newMode != .audio {
+            showsAudioSubtitles = false
+            grewForSubtitles = false
+        }
+        defer { updateAudioPicture() }
         switch newMode {
         case .idle:
             placeholder.isHidden = false
@@ -175,13 +192,15 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
 
         case .audio:
             placeholder.isHidden = true
-            videoView.isHidden = true
             if isFullscreen { window.toggleFullScreen(nil) }
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
             window.contentMinSize = NSSize(width: ControlBar.audioMinWidth, height: ControlBar.windowHeight)
-            window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: ControlBar.windowHeight)
-            let width = max(ControlBar.audioMinWidth, min(window.frame.width, 720))
-            setContentSize(NSSize(width: width, height: ControlBar.windowHeight))
+            window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            // From one song to the next the window stays as it is.
+            if previous != .audio {
+                let width = max(ControlBar.audioMinWidth, min(window.frame.width, 720))
+                setContentSize(NSSize(width: width, height: ControlBar.windowHeight))
+            }
             showControls()
 
         case .video(let size):
@@ -196,6 +215,42 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
                 window.contentAspectRatio = size
             }
             scheduleHide()
+        }
+    }
+
+    /// Makes room for subtitles in the audio window, and takes it back when they are gone.
+    func showAudioSubtitles(_ visible: Bool) {
+        guard mode == .audio, visible != showsAudioSubtitles, let window else { return }
+        showsAudioSubtitles = visible
+        let width = window.contentRect(forFrameRect: window.frame).width
+        if visible, !hasAudioPicture {
+            let saved = UserDefaults.standard.double(forKey: Self.audioHeightKey)
+            setContentSize(NSSize(width: width, height: saved > 0 ? saved : ControlBar.windowHeight + 150))
+            grewForSubtitles = true
+        } else if !visible, grewForSubtitles {
+            setContentSize(NSSize(width: width, height: ControlBar.windowHeight))
+            grewForSubtitles = false
+        }
+    }
+
+    private func updateAudioPicture() {
+        guard let window else { return }
+        let height = window.contentRect(forFrameRect: window.frame).height
+        let hasPicture = mode == .audio && height >= ControlBar.windowHeight + 40
+        videoView.isHidden = mode == .audio && !hasPicture
+        guard hasPicture != hasAudioPicture else { return }
+        hasAudioPicture = hasPicture
+        onAudioPictureChange?(hasPicture)
+    }
+
+    func windowDidResize(_ notification: Notification) { updateAudioPicture() }
+
+    /// A size the user chose stays, and is used the next time subtitles need room.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard mode == .audio, let window else { return }
+        grewForSubtitles = false
+        if hasAudioPicture {
+            UserDefaults.standard.set(window.contentRect(forFrameRect: window.frame).height, forKey: Self.audioHeightKey)
         }
     }
 
@@ -238,6 +293,7 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate {
         var frame = window.frame
         frame.origin.y += frame.height - frameSize.height
         frame.size = frameSize
+        if let visible = window.screen?.visibleFrame, frame.minY < visible.minY { frame.origin.y = visible.minY }
         window.setFrame(frame, display: true, animate: false)
     }
 

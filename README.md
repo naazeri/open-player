@@ -37,7 +37,8 @@
   an "up next" card with a 4-second countdown, **Cancel** and **Play Now** appears over the dimmed
   last frame (length adjustable, or turn it off, in Settings).
 - **Smart window.** The window takes the video's resolution (scaled to fit your screen). Audio
-  files get a compact player bar instead of a black box.
+  files get a compact player bar instead of a black box, which grows when there are subtitles to show
+  and can be made taller by hand.
 - **Streaming.** **File → Open URL…** (⌘U or Ctrl+U) plays direct links to video and audio files and
   `.m3u8` streams: a copied link is filled in, about 30 seconds are buffered ahead, and a dropped
   connection is picked up again where it stopped. Resume and bookmarks work for links too.
