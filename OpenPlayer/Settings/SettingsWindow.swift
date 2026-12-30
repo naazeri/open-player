@@ -175,6 +175,8 @@ private struct PlaybackTab: View {
 private struct SubtitlesTab: View {
     @ObservedObject var store: SettingsStore
     private let families = NSFontManager.shared.availableFontFamilies
+    @State private var modelSize: Int64 = 0
+    @State private var transcriptSize: Int64 = 0
 
     private let encodings: [(String, String)] = [
         ("auto", "Auto-detect"),
@@ -200,6 +202,14 @@ private struct SubtitlesTab: View {
                 Text("Only in Persian subtitles; Arabic ones stay unchanged. Applies from the next file you open.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if SpeechController.isAvailable {
+                Section("Generated subtitles") {
+                    stored("Speech model", size: modelSize, folder: SpeechController.modelFolder)
+                    stored("Saved transcripts", size: transcriptSize, folder: SpeechController.transcriptFolder)
+                    Text("The model is downloaded the first time you generate subtitles. Transcripts are kept so a file has to be listened to only once.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Appearance") {
                 Picker("Font", selection: $store.value.subtitleFont) {
                     Text("Default").tag("")
@@ -213,6 +223,24 @@ private struct SubtitlesTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear(perform: measure)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in measure() }
+    }
+
+    private func measure() {
+        modelSize = SpeechController.size(of: SpeechController.modelFolder)
+        transcriptSize = SpeechController.size(of: SpeechController.transcriptFolder)
+    }
+
+    private func stored(_ title: String, size: Int64, folder: URL) -> some View {
+        LabeledContent(title) {
+            Text(size == 0 ? "None" : ByteCountFormatter.string(fromByteCount: size, countStyle: .file)).foregroundStyle(.secondary)
+            Button("Delete") {
+                try? FileManager.default.removeItem(at: folder)
+                measure()
+            }
+            .disabled(size == 0)
+        }
     }
 }
 

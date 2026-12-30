@@ -59,6 +59,12 @@
 - **Subtitles.** Same-name subtitles load automatically, with encoding auto-detection
   (Windows-1256 can be forced for older Persian/Arabic `.srt` files), and adjustable font and size.
   Arabic ي/ك in Persian subtitles are shown as ی/ک (can be turned off; Arabic subtitles stay as they are).
+- **Generated subtitles.** The bubble button in the control bar (Alt+G) writes subtitles from what is said in
+  a Persian or English file, whether or not it already has some. They start at the moment you are watching
+  and soon cover the whole file (about a minute or two for a film on an SSD). Save them as `.srt`, or everything that is said as text.
+  It runs on your Mac with [TinyASR](https://github.com/dkaraush/tinyasr); no sound is sent anywhere. The
+  model (37 MB) is downloaded once, after asking you.
+- **Search in speech.** ⌘F or Ctrl+F finds a sentence in the generated text and jumps to it.
 - **Fast and efficient.** Built on [mpv](https://mpv.io) with VideoToolbox hardware decoding.
   Plays practically every format: MKV, MP4, AVI, WebM, HEVC, AV1, FLAC, and many more.
 - **Blu-ray folders.** Open the folder of a copied (unencrypted) Blu-ray or UHD Blu-ray, the one with
@@ -111,6 +117,7 @@ To make it your default player, select a video in Finder, press **⌘I**, choose
 | Jump to time / jump to start | G / Backspace |
 | Subtitles: show/hide · cycle · load | Alt+H · Alt+L · Alt+O |
 | Subtitle sync − / + / reset | , / . / / |
+| Generate subtitles / search in speech | Alt+G / ⌘F, Ctrl+F |
 | Audio track / audio sync | Alt+A / Shift+, Shift+. |
 | Window size 0.5× / 1× / 1.5× / 2× | 1 / 2 / 3 / 4 |
 | Stay on top / playback info | Ctrl+T / Tab |
@@ -126,7 +133,8 @@ Mission Control**, or use the ⌘ variants.
 
 ## Build from source
 
-Requirements: Xcode and [Homebrew](https://brew.sh).
+Requirements: Xcode, [Homebrew](https://brew.sh) and [Rust](https://rustup.rs) (for generated subtitles;
+Debug builds work without it, see `scripts/build-speech.sh`).
 
 ```bash
 brew install mpv xcodegen dylibbundler
@@ -146,9 +154,12 @@ OpenPlayer/                   macOS app (AppKit + SwiftUI)
   MPV/                        libmpv wrapper, OpenGL video layer, thumbnails, subtitle letter fix
   Player/                     window, control bar, seek bar, keyboard handling
   Bookmarks/                  H menu, bookmark manager, .pbf sync
+  Speech/                     generated subtitles: model download, sound extraction, search window
   Settings/                   settings window, backup
 Packages/OpenPlayerCore/      platform-independent logic with unit tests
+Speech/open-player-listen/    speech recognition program (Rust, TinyASR), started only while it is needed
 scripts/build.sh              build and packaging
+scripts/build-speech.sh       builds the speech recognition program
 ```
 
 ### Releasing
@@ -182,7 +193,7 @@ Besides normal mpv commands, `script-message op-action <action>`, `op-key <down|
 
 ## Data
 
-Settings and the bookmark database live in `~/Library/Application Support/Open Player/`.
+Settings, the bookmark database, the speech model and generated transcripts live in `~/Library/Application Support/Open Player/`.
 Use **File → Export Backup…** to move them to another Mac.
 
 ## License
@@ -193,5 +204,7 @@ Release builds bundle [mpv](https://github.com/mpv-player/mpv), [FFmpeg](https:/
 and their dependencies from Homebrew. Those libraries keep their own licenses (GPL/LGPL), and a
 release binary as a whole is distributed under the terms of the GPL. Their source code is
 available from the linked projects.
+
+[TinyASR](https://github.com/dkaraush/tinyasr), which generates the subtitles, is under the Apache License 2.0.
 
 Open Player is not affiliated with PotPlayer or Kakao.

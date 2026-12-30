@@ -14,6 +14,13 @@ done
 config=Debug
 [[ "${1:-}" == "release" ]] && config=Release
 
+# The speech engine is optional while developing (the app hides its buttons without it), but every
+# release has it.
+if ! scripts/build-speech.sh; then
+  [[ $config == Release ]] && exit 1
+  echo "Continuing without generated subtitles"
+fi
+
 xcodegen generate --quiet
 # Built apps live in folders ending in ".noindex", which Spotlight skips; otherwise every built
 # copy shows up as another Open Player in Launchpad and the app list.
@@ -30,6 +37,14 @@ app="build/DerivedData.noindex/Build/Products/$config/Open Player.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 unregister() { "$lsregister" -u "$1" 2>/dev/null || true; }
 unregister "$app"
+
+engine=build/speech.noindex/open-player-listen
+if [[ -x $engine ]]; then
+  mkdir -p "$app/Contents/Helpers"
+  cp "$engine" "$app/Contents/Helpers/"
+  cp build/speech.noindex/tinyasr/LICENSE "$app/Contents/Resources/TinyASR License.txt"
+  [[ $config == Debug ]] && codesign --force --deep --sign - "$app" 2>/dev/null
+fi
 
 if [[ $config == Release ]]; then
   command -v dylibbundler >/dev/null || { echo "Missing dylibbundler: brew install dylibbundler"; exit 1; }
@@ -67,6 +82,7 @@ if [[ $config == Release ]]; then
     echo "warning: signing identity \"$identity\" not found, signing ad-hoc (folder permissions reset with every update)"
     identity=-
   fi
+  codesign --force --sign "$identity" "$app/Contents/Helpers/open-player-listen"
   codesign --force --deep --sign "$identity" "$app"
   unregister "$app"
 

@@ -23,5 +23,15 @@ jobs:
       - name: Install build tools
         run: brew install mpv xcodegen
 
+      - name: Update Rust (for the speech engine)
+        run: |
+          command -v rustup >/dev/null || brew install rustup
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Build the app
         run: scripts/build.sh
+
+      - name: Check that the speech engine is in the app
+        run: test -x "build/DerivedData.noindex/Build/Products/Debug/Open Player.app/Contents/Helpers/open-player-listen"

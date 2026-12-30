@@ -20,6 +20,9 @@ final class PlaybackState {
     var hasNext = false
     var bookmarkPositions: [Double] = []
     var chapters = ChapterList()
+    /// How much of the subtitles being generated is done, nil when none are.
+    var speechProgress: Double?
+    var showsGeneratedSubtitles = false
 }
 
 /// The current playlist (observed by the playlist panel).
@@ -65,6 +68,11 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     /// The speed to return to when the 2× hold on the video ends.
     private var speedBeforeHold: Double?
     private let seekPreviewer = SeekPreviewer()
+    private(set) lazy var speech: SpeechController = {
+        let speech = SpeechController(mpv: mpv, player: self)
+        speech.onChange = { [weak self] in self?.render() }
+        return speech
+    }()
     private var nowPlaying: NowPlaying?
     /// The time the seek bar preview shows, while the mouse is over the bar.
     private var previewTime: Double?
@@ -345,6 +353,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
     /// Hands the file to mpv. Doesn't touch the window, so it can run before the window exists.
     private func beginLoad(_ url: URL, startAt: Double?) {
+        speech.reset()
         // Queued before `loadfile`, so it runs before FILE_LOADED (which lists bookmarks for thumbnails).
         DispatchQueue.main.async { [weak self] in
             guard let self, self.currentURL == url else { return }
@@ -470,6 +479,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         stopOpeningWatchdog()
         cancelUpNext()
         closeSeekPreview()
+        speech.reset()
         saveResumePosition()
         mpv.command(["stop"])
         scanGeneration += 1
@@ -497,6 +507,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         stopOpeningWatchdog()
         cancelUpNext()
         closeSeekPreview()
+        speech.reset()
+        speech.closeSearch()
         saveResumePosition()
         mpv.command(["stop"])
         // Paused in mpv too, so the next file's "unpause" is a real change that updates the controls.
@@ -713,7 +725,15 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
                 if let button = view as? NSButton, button.title == args.dropFirst().joined(separator: " ") { return button }
                 return view.subviews.lazy.compactMap(find).first
             }
-            if let content = windowController.window?.contentView, let button = find(content) { button.performClick(nil) }
+            for window in [windowController.window?.attachedSheet, windowController.window] {
+                if let content = window?.contentView, let button = find(content) { return button.performClick(nil) }
+            }
+        case "op-speech":
+            let cues = speech.transcript?.cues ?? []
+            NSLog("OP-SPEECH working=%d progress=%.2f shown=%d language=%@ covered=%@ lines=%d first=%@ last=%@", speech.isWorking ? 1 : 0,
+                  speech.transcript?.progress ?? -1, speech.isShown ? 1 : 0, speech.transcript?.language ?? "-",
+                  String(describing: speech.transcript?.covered ?? []), cues.count,
+                  cues.first.map { "\($0.start) \($0.text)" } ?? "", cues.last.map { "\($0.start) \($0.text)" } ?? "")
         case "op-click-video":
             windowController.videoView.onClick?()
         case "op-close":
@@ -861,6 +881,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     private func finishPlayback() {
         cancelReconnect()
         closeSeekPreview()
+        speech.reset()
         windowController.setBusy(nil)
         mpv.setFlag("pause", true) // see resetAfterWindowClosed
         state.isIdle = true
@@ -917,6 +938,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         case .toggleSubtitles: if active { mpv.commandString("cycle sub-visibility") }
         case .cycleSubtitle: if active { cycleTrack("sid", "sub") }
         case .loadSubtitle: if active { promptLoadTrack(MediaTypes.subtitles, load: loadSubtitle) }
+        case .generateSubtitles: if active, SpeechController.isAvailable, !speech.start() { showSpeechMenu() }
+        case .searchSpeech: if active, SpeechController.isAvailable { speech.showSearch() }
         case .subtitleDelayDown: if active { mpv.commandString("add sub-delay -0.5") }
         case .subtitleDelayUp: if active { mpv.commandString("add sub-delay 0.5") }
         case .subtitleDelayReset: if active { mpv.commandString("set sub-delay 0") }
@@ -1149,9 +1172,15 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         }
     }
 
-    func showBookmarkMenu() {
+    func showBookmarkMenu() { popUp(makeBookmarkMenu()) }
+
+    private func showSpeechMenu() {
+        popUp(LiveMenu(title: "Generated Subtitles") { [weak self] in self?.speech.fill($0) })
+    }
+
+    /// At the mouse, where the button that opened it is.
+    private func popUp(_ menu: NSMenu) {
         guard let window = windowController.window, let view = window.contentView else { return }
-        let menu = makeBookmarkMenu()
         activeMenu = menu
         if windowController.isClosed || !window.isVisible {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -1313,7 +1342,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         mpv.showText("Subtitle: \(url.mediaName)")
     }
 
-    private func runSheet(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+    func runSheet(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
         if let window = windowController.window, window.isVisible {
             alert.beginSheetModal(for: window, completionHandler: completion)
         } else {
@@ -1351,6 +1380,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         menu.addItem(.separator())
         menu.addItem(makeAudioTrackMenu())
         menu.addItem(makeSubtitleTrackMenu())
+        if SpeechController.isAvailable { menu.addItem(makeSpeechMenu()) }
         if !state.chapters.isEmpty { menu.addItem(makeChapterMenu()) }
         menu.addItem(.separator())
         add(.toggleFullscreen, enabled: currentHasVideo)
@@ -1392,6 +1422,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             self.state.hasNext = index >= 0 && index + 1 < self.playlist.items.count
             self.state.hasVideo = self.currentHasVideo
             self.lastRenderedPosition = self.state.position
+            self.state.speechProgress = self.speech.progress
+            self.state.showsGeneratedSubtitles = self.speech.isShown
             guard self.windowController != nil else { return }
             self.windowController.controlBar.update(state: self.state)
             self.nowPlaying?.update(title: self.currentURL?.mediaTitle,
@@ -1401,6 +1433,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     }
 
     func shutdown() {
+        speech.reset()
         saveResumePosition()
         settings.saveNow()
         mpv.command(["stop"])

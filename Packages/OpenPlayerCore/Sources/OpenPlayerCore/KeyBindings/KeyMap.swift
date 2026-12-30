@@ -102,6 +102,8 @@ public enum DefaultKeyMap {
             .toggleSubtitles: [KeyCombo(K.h, alt)],
             .cycleSubtitle: [KeyCombo(K.l, alt)],
             .loadSubtitle: [KeyCombo(K.o, alt)],
+            .generateSubtitles: [KeyCombo(K.g, alt)],
+            .searchSpeech: [KeyCombo(K.f, cmd), KeyCombo(K.f, ctrl)],
             .subtitleDelayDown: [KeyCombo(K.comma)],
             .subtitleDelayUp: [KeyCombo(K.period)],
             .subtitleDelayReset: [KeyCombo(K.slash)],

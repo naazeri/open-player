@@ -80,7 +80,15 @@ extension PlayerController {
             menu.addItem(.separator())
             menu.add(PlayerAction.loadSubtitle.title()) { self.perform(.loadSubtitle) }
             menu.items.last?.isEnabled = !self.state.isIdle
+            if SpeechController.isAvailable, !self.speech.hasWords, !self.speech.isWorking {
+                menu.add(PlayerAction.generateSubtitles.title()) { self.perform(.generateSubtitles) }
+                menu.items.last?.isEnabled = !self.state.isIdle
+            }
         }.item()
+    }
+
+    func makeSpeechMenu() -> NSMenuItem {
+        LiveMenu(title: "Generated Subtitles") { [weak self] in self?.speech.fill($0) }.item()
     }
 
     func makeChapterMenu() -> NSMenuItem {

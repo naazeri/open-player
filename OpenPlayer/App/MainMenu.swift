@@ -134,6 +134,12 @@ enum MainMenuBuilder {
         let menu = NSMenu(title: "Audio & Subtitles")
         menu.addItem(player.makeAudioTrackMenu())
         menu.addItem(player.makeSubtitleTrackMenu())
+        if SpeechController.isAvailable {
+            menu.addItem(.separator())
+            menu.addItem(player.makeSpeechMenu())
+            menu.addItem(action(.generateSubtitles, target))
+            menu.addItem(action(.searchSpeech, target))
+        }
         menu.addItem(.separator())
         for playerAction: PlayerAction in [.volumeUp, .volumeDown, .mute, .loadAudio, .cycleAudio, .audioDelayDown, .audioDelayUp,
                                            .audioDelayReset] {

@@ -8,7 +8,7 @@ final class ControlBar: NSView {
     /// Narrow windows (e.g. portrait video) get two rows: seek bar on top, buttons below.
     static let twoRowHeight: CGFloat = 86
     /// Below this bar width the single row has no room left for the seek bar.
-    static let twoRowThreshold: CGFloat = 620
+    static let twoRowThreshold: CGFloat = 652
     /// Distance from the window edges.
     static let inset: CGFloat = 10
     /// Content height of the compact audio window, which is just the bar.
@@ -31,6 +31,8 @@ final class ControlBar: NSView {
     private var hasChapters = false
     private let muteButton = ControlBar.button("speaker.wave.2.fill", "Mute (M)")
     private let bookmarkButton = ControlBar.button("bookmark", "Bookmarks (H)")
+    private let speechButton = BarButton(image: ControlBar.speechSymbol(filled: false), tooltip: "Generate Subtitles (Alt+G)")
+    private var showsGeneratedSubtitles = false
     private let playlistButton = ControlBar.button("list.bullet", "Playlist (F6)")
     private let fullscreenButton = ControlBar.button("arrow.up.left.and.arrow.down.right", "Fullscreen (Enter)")
     private let timeLabel = ControlBar.label()
@@ -64,6 +66,8 @@ final class ControlBar: NSView {
         nextChapterButton.target = self; nextChapterButton.action = #selector(nextChapterPressed)
         muteButton.target = self; muteButton.action = #selector(mutePressed)
         bookmarkButton.target = self; bookmarkButton.action = #selector(bookmarksPressed)
+        speechButton.target = self; speechButton.action = #selector(speechPressed)
+        speechButton.isHidden = !SpeechController.isAvailable
         playlistButton.target = self; playlistButton.action = #selector(playlistPressed)
         fullscreenButton.target = self; fullscreenButton.action = #selector(fullscreenPressed)
 
@@ -125,13 +129,13 @@ final class ControlBar: NSView {
         let twoRows = bounds.width < Self.twoRowThreshold
         if twoRows != isTwoRow { arrange(twoRows: twoRows) }
         // Very narrow: the mute button and the mouse wheel still control the volume.
-        volumeSlider.isHidden = isTwoRow && bounds.width < 420
+        volumeSlider.isHidden = isTwoRow && bounds.width < 452
         hideChapterButtonsIfNeeded()
     }
 
     /// Only for files with chapters, and only where they leave enough room for the seek bar.
     private func hideChapterButtonsIfNeeded() {
-        let hidden = !hasChapters || bounds.width < (isTwoRow ? 460 : 720)
+        let hidden = !hasChapters || bounds.width < (isTwoRow ? 492 : 752)
         for button in [previousChapterButton, nextChapterButton] where button.isHidden != hidden { button.isHidden = hidden }
     }
 
@@ -140,7 +144,7 @@ final class ControlBar: NSView {
         isTwoRow = twoRows
         for row in [topRow, bottomRow] { row.arrangedSubviews.forEach { row.removeArrangedSubview($0); $0.removeFromSuperview() } }
         let buttons: [NSView] = [previousButton, previousChapterButton, playButton, nextChapterButton, nextButton]
-        let tools: [NSView] = [speedLabel, muteButton, volumeSlider, bookmarkButton, playlistButton, fullscreenButton]
+        let tools: [NSView] = [speedLabel, muteButton, volumeSlider, speechButton, bookmarkButton, playlistButton, fullscreenButton]
         if twoRows {
             [timeLabel, seekBar, durationLabel].forEach(topRow.addArrangedSubview)
             (buttons + [rowSpacer] + tools).forEach(bottomRow.addArrangedSubview)
@@ -187,6 +191,12 @@ final class ControlBar: NSView {
             volumeSymbol = volume
             muteButton.image = Self.symbol(volume)
         }
+        speechButton.isEnabled = !state.isIdle
+        speechButton.progress = state.speechProgress
+        if showsGeneratedSubtitles != state.showsGeneratedSubtitles {
+            showsGeneratedSubtitles = state.showsGeneratedSubtitles
+            speechButton.image = Self.speechSymbol(filled: showsGeneratedSubtitles)
+        }
         speedLabel.show(speed: state.speed)
         fullscreenButton.isHidden = !state.hasVideo
         previousButton.isEnabled = state.hasPrevious
@@ -200,6 +210,7 @@ final class ControlBar: NSView {
     @objc private func nextChapterPressed() { onAction?(.nextChapter) }
     @objc private func mutePressed() { onAction?(.mute) }
     @objc private func bookmarksPressed() { onAction?(.showBookmarks) }
+    @objc private func speechPressed() { onAction?(.generateSubtitles) }
     @objc private func playlistPressed() { onAction?(.playlist) }
     @objc private func fullscreenPressed() { onAction?(.toggleFullscreen) }
     @objc private func volumeChanged() { onVolumeChange?(volumeSlider.doubleValue) }
@@ -211,6 +222,27 @@ final class ControlBar: NSView {
         if let image = symbols[name] { return image }
         let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()
         symbols[name] = image
+        return image
+    }
+
+    /// A subtitle bubble with a sparkle, to set it apart from ordinary subtitles.
+    private static func speechSymbol(filled: Bool) -> NSImage {
+        func symbol(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight) -> NSImage {
+            Self.symbol(name).withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? NSImage()
+        }
+        let bubble = symbol(filled ? "captions.bubble.fill" : "captions.bubble", 14, .medium)
+        let sparkle = symbol("sparkle", 8, .bold)
+        let image = NSImage(size: NSSize(width: bubble.size.width + 5, height: bubble.size.height + 3), flipped: false) { rect in
+            bubble.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+            let corner = NSRect(x: rect.maxX - sparkle.size.width, y: rect.maxY - sparkle.size.height,
+                                width: sparkle.size.width, height: sparkle.size.height)
+            // A gap between the two, like the badges of SF Symbols.
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(ovalIn: corner.insetBy(dx: -1, dy: -1)).fill()
+            sparkle.draw(in: corner, from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        image.isTemplate = true
         return image
     }
 

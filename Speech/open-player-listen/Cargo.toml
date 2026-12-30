@@ -1,0 +1,21 @@
+[package]
+name = "open-player-listen"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Turns speech into timed words for Open Player's subtitles"
+
+[dependencies]
+# TinyASR (Apache 2.0). scripts/build-speech.sh puts its source there, at a fixed revision: the
+# repository has 2 GB of models, which a git dependency would download as well.
+tinyasr = { path = "../../build/speech.noindex/tinyasr" }
+flate2 = "1"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

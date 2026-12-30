@@ -18,6 +18,7 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
     case addBookmark, showBookmarks
     case toggleFullscreen, exitFullscreen
     case toggleSubtitles, cycleSubtitle, loadSubtitle
+    case generateSubtitles, searchSpeech
     case subtitleDelayDown, subtitleDelayUp, subtitleDelayReset
     case subtitleSizeUp, subtitleSizeDown
     case loadAudio, cycleAudio, audioDelayDown, audioDelayUp, audioDelayReset
@@ -46,7 +47,7 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
             return .seeking
         case .volumeUp, .volumeDown, .mute, .loadAudio, .cycleAudio, .audioDelayDown, .audioDelayUp, .audioDelayReset:
             return .audio
-        case .toggleSubtitles, .cycleSubtitle, .loadSubtitle, .subtitleDelayDown, .subtitleDelayUp,
+        case .toggleSubtitles, .cycleSubtitle, .loadSubtitle, .generateSubtitles, .searchSpeech, .subtitleDelayDown, .subtitleDelayUp,
              .subtitleDelayReset, .subtitleSizeUp, .subtitleSizeDown:
             return .subtitles
         case .addBookmark, .showBookmarks:
@@ -96,6 +97,8 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .toggleSubtitles: return "Show/Hide Subtitles"
         case .cycleSubtitle: return "Cycle Subtitle"
         case .loadSubtitle: return "Load Subtitle…"
+        case .generateSubtitles: return "Generate Subtitles"
+        case .searchSpeech: return "Search in Speech…"
         case .subtitleDelayDown: return "Subtitle Sync −0.5 s"
         case .subtitleDelayUp: return "Subtitle Sync +0.5 s"
         case .subtitleDelayReset: return "Reset Subtitle Sync"
