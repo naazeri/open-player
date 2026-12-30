@@ -19,6 +19,11 @@
   <img src="docs/screenshot.png" width="760" alt="Open Player showing the bookmark menu">
 </p>
 
+<p align="center">
+  <img src="docs/generated-subtitles.png" width="760" alt="Subtitles generated from speech, and the window that searches them"><br>
+  <sub>Subtitles generated on the Mac from what is said, and searching them</sub>
+</p>
+
 ## Features
 
 - **PotPlayer shortcuts.** Space, arrow-key seeking (5 s, 30 s, 1 min, 5 min), C/X/Z speed,
