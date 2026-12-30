@@ -5,6 +5,8 @@ import OpenPlayerCore
 final class SeekBar: NSView {
     var duration: Double = 0 { didSet { if duration != oldValue { needsDisplay = true } } }
     var position: Double = 0 { didSet { if !isDragging && position != oldValue { needsDisplay = true } } }
+    /// Drawn as small ticks; their names show with the time while hovering.
+    var chapters = ChapterList() { didSet { if chapters != oldValue { needsDisplay = true } } }
     /// How far a stream has been downloaded; drawn as a lighter part of the track.
     var bufferedUntil: Double = 0 { didSet { if bufferedUntil != oldValue { needsDisplay = true } } }
     /// Bookmark positions in seconds.
@@ -108,6 +110,12 @@ final class SeekBar: NSView {
         return track.minX + track.width * CGFloat(min(1, max(0, time / duration)))
     }
 
+    /// "12:30", with the chapter's name when there is one.
+    func hoverLabel(_ time: Double) -> String {
+        let label = TimeFormat.short(time, reference: duration)
+        return chapters.index(at: time).map { "\(label) · \(chapters.name($0))" } ?? label
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let track = trackRect
         NSColor.white.withAlphaComponent(0.22).setFill()
@@ -127,6 +135,12 @@ final class SeekBar: NSView {
         NSColor.controlAccentColor.setFill()
         NSBezierPath(roundedRect: progress, xRadius: 2, yRadius: 2).fill()
 
+        NSColor.white.withAlphaComponent(0.85).setFill()
+        for chapter in chapters.chapters where duration > 0 && chapter.time > 1 {
+            let cx = x(forTime: chapter.time)
+            NSBezierPath(rect: NSRect(x: cx - 0.75, y: track.minY - 1, width: 1.5, height: track.height + 2)).fill()
+        }
+
         NSColor.systemYellow.setFill()
         for marker in markers where duration > 0 {
             let mx = x(forTime: marker)
@@ -139,7 +153,7 @@ final class SeekBar: NSView {
         }
 
         if let hoverX, duration > 0, showsHoverTime {
-            let label = TimeFormat.short(time(atX: hoverX), reference: duration)
+            let label = hoverLabel(time(atX: hoverX))
             let text = NSAttributedString(string: label, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
                 .foregroundColor: NSColor.white,

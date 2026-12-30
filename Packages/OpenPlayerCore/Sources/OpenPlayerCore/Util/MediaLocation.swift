@@ -42,6 +42,9 @@ public enum MediaLocation {
 public extension URL {
     var isStream: Bool { scheme.map { MediaLocation.streamSchemes.contains($0.lowercased()) } ?? false }
 
+    /// A Blu-ray folder (see `BluRayFolder`); no other folder is ever played as an item.
+    var isDisc: Bool { isFileURL && hasDirectoryPath }
+
     /// What the database and mpv use for this media (see `MediaLocation`).
     var mediaKey: String { isStream ? absoluteString : standardizedFileURL.path }
 
@@ -58,7 +61,7 @@ public extension URL {
 
     var mediaTitle: String {
         let name = mediaName
-        guard !isStream || MediaTypes.isMedia(URL(fileURLWithPath: name)) else { return name }
+        guard !isDisc, !isStream || MediaTypes.isMedia(URL(fileURLWithPath: name)) else { return name }
         return (name as NSString).deletingPathExtension
     }
 }

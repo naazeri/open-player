@@ -132,6 +132,7 @@ final class SeekPreviewView: NSView {
         label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         label.textColor = .white
         label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
         label.wantsLayer = true
         label.shadow = NSShadow()
         label.layer?.shadowColor = NSColor.black.cgColor

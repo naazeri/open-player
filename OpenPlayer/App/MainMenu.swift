@@ -6,14 +6,14 @@ import OpenPlayerCore
 enum MainMenuBuilder {
     private static var settings = AppSettings()
 
-    static func build(target: AppDelegate, settings: AppSettings) -> NSMenu {
+    static func build(target: AppDelegate, settings: AppSettings, player: PlayerController) -> NSMenu {
         self.settings = settings
         let main = NSMenu()
         main.addItem(submenu(appMenu(target)))
         main.addItem(submenu(fileMenu(target)))
         main.addItem(submenu(editMenu()))
-        main.addItem(submenu(playbackMenu(target)))
-        main.addItem(submenu(audioSubtitleMenu(target)))
+        main.addItem(submenu(playbackMenu(target, player)))
+        main.addItem(submenu(audioSubtitleMenu(target, player)))
         main.addItem(submenu(bookmarksMenu(target)))
         main.addItem(submenu(windowMenu(target)))
         main.addItem(submenu(helpMenu(target)))
@@ -107,11 +107,15 @@ enum MainMenuBuilder {
         return menu
     }
 
-    private static func playbackMenu(_ target: AppDelegate) -> NSMenu {
+    private static func playbackMenu(_ target: AppDelegate, _ player: PlayerController) -> NSMenu {
         let menu = NSMenu(title: "Playback")
         for playerAction: PlayerAction in [.playPause, .previousFile, .nextFile] {
             menu.addItem(action(playerAction, target))
         }
+        menu.addItem(.separator())
+        menu.addItem(player.makeChapterMenu())
+        menu.addItem(action(.previousChapter, target))
+        menu.addItem(action(.nextChapter, target))
         menu.addItem(.separator())
         for playerAction: PlayerAction in [.seekBackward1, .seekForward1, .seekBackward2, .seekForward2,
                                            .previousFrame, .nextFrame, .jumpToStart, .jumpToTime] {
@@ -126,9 +130,12 @@ enum MainMenuBuilder {
         return menu
     }
 
-    private static func audioSubtitleMenu(_ target: AppDelegate) -> NSMenu {
+    private static func audioSubtitleMenu(_ target: AppDelegate, _ player: PlayerController) -> NSMenu {
         let menu = NSMenu(title: "Audio & Subtitles")
-        for playerAction: PlayerAction in [.volumeUp, .volumeDown, .mute, .cycleAudio, .audioDelayDown, .audioDelayUp,
+        menu.addItem(player.makeAudioTrackMenu())
+        menu.addItem(player.makeSubtitleTrackMenu())
+        menu.addItem(.separator())
+        for playerAction: PlayerAction in [.volumeUp, .volumeDown, .mute, .loadAudio, .cycleAudio, .audioDelayDown, .audioDelayUp,
                                            .audioDelayReset] {
             menu.addItem(action(playerAction, target))
         }

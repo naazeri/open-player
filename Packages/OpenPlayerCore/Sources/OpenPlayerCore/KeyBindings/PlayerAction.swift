@@ -14,12 +14,13 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
     case speedDown, speedUp, speedReset
     case volumeUp, volumeDown, mute
     case previousFile, nextFile
+    case previousChapter, nextChapter
     case addBookmark, showBookmarks
     case toggleFullscreen, exitFullscreen
     case toggleSubtitles, cycleSubtitle, loadSubtitle
     case subtitleDelayDown, subtitleDelayUp, subtitleDelayReset
     case subtitleSizeUp, subtitleSizeDown
-    case cycleAudio, audioDelayDown, audioDelayUp, audioDelayReset
+    case loadAudio, cycleAudio, audioDelayDown, audioDelayUp, audioDelayReset
     case windowSizeHalf, windowSizeNormal, windowSizeOneAndHalf, windowSizeDouble
     case stayOnTop, showInfo
     case openFile, openFolder, openURL, closePlayback
@@ -40,9 +41,10 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .playPause, .speedDown, .speedUp, .speedReset, .previousFile, .nextFile, .saveFrame:
             return .playback
         case .seekBackward1, .seekForward1, .seekBackward2, .seekForward2, .seekBackward3, .seekForward3,
-             .seekBackward4, .seekForward4, .previousFrame, .nextFrame, .jumpToStart, .jumpToTime:
+             .seekBackward4, .seekForward4, .previousFrame, .nextFrame, .jumpToStart, .jumpToTime,
+             .previousChapter, .nextChapter:
             return .seeking
-        case .volumeUp, .volumeDown, .mute, .cycleAudio, .audioDelayDown, .audioDelayUp, .audioDelayReset:
+        case .volumeUp, .volumeDown, .mute, .loadAudio, .cycleAudio, .audioDelayDown, .audioDelayUp, .audioDelayReset:
             return .audio
         case .toggleSubtitles, .cycleSubtitle, .loadSubtitle, .subtitleDelayDown, .subtitleDelayUp,
              .subtitleDelayReset, .subtitleSizeUp, .subtitleSizeDown:
@@ -85,6 +87,8 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .mute: return "Mute"
         case .previousFile: return "Previous File"
         case .nextFile: return "Next File"
+        case .previousChapter: return "Previous Chapter"
+        case .nextChapter: return "Next Chapter"
         case .addBookmark: return "Add Bookmark"
         case .showBookmarks: return "Show Bookmarks"
         case .toggleFullscreen: return "Toggle Fullscreen"
@@ -97,6 +101,7 @@ public enum PlayerAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .subtitleDelayReset: return "Reset Subtitle Sync"
         case .subtitleSizeUp: return "Increase Subtitle Size"
         case .subtitleSizeDown: return "Decrease Subtitle Size"
+        case .loadAudio: return "Load External Audio…"
         case .cycleAudio: return "Cycle Audio Track"
         case .audioDelayDown: return "Audio Sync −0.05 s"
         case .audioDelayUp: return "Audio Sync +0.05 s"

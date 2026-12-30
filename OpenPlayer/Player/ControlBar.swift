@@ -26,6 +26,9 @@ final class ControlBar: NSView {
     private let playButton = ControlBar.button("play.fill", "Play/Pause")
     private let previousButton = ControlBar.button("backward.end.fill", "Previous File (PageUp)")
     private let nextButton = ControlBar.button("forward.end.fill", "Next File (PageDown)")
+    private let previousChapterButton = ControlBar.button("arrow.left.to.line", "Previous Chapter (Shift+PageUp)")
+    private let nextChapterButton = ControlBar.button("arrow.right.to.line", "Next Chapter (Shift+PageDown)")
+    private var hasChapters = false
     private let muteButton = ControlBar.button("speaker.wave.2.fill", "Mute (M)")
     private let bookmarkButton = ControlBar.button("bookmark", "Bookmarks (H)")
     private let playlistButton = ControlBar.button("list.bullet", "Playlist (F6)")
@@ -57,6 +60,8 @@ final class ControlBar: NSView {
         playButton.target = self; playButton.action = #selector(playPressed)
         previousButton.target = self; previousButton.action = #selector(previousPressed)
         nextButton.target = self; nextButton.action = #selector(nextPressed)
+        previousChapterButton.target = self; previousChapterButton.action = #selector(previousChapterPressed)
+        nextChapterButton.target = self; nextChapterButton.action = #selector(nextChapterPressed)
         muteButton.target = self; muteButton.action = #selector(mutePressed)
         bookmarkButton.target = self; bookmarkButton.action = #selector(bookmarksPressed)
         playlistButton.target = self; playlistButton.action = #selector(playlistPressed)
@@ -76,7 +81,7 @@ final class ControlBar: NSView {
         for row in [topRow, bottomRow] {
             row.orientation = .horizontal
             row.spacing = 8
-            row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+            row.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         }
         rowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let rows = NSStackView(views: [topRow, bottomRow])
@@ -103,6 +108,14 @@ final class ControlBar: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    // A click that misses the buttons stays in the bar instead of reaching the video and pausing it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) ?? (!isHidden && frame.contains(point) ? self : nil)
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: isTwoRow ? Self.twoRowHeight : Self.height)
     }
@@ -113,21 +126,35 @@ final class ControlBar: NSView {
         if twoRows != isTwoRow { arrange(twoRows: twoRows) }
         // Very narrow: the mute button and the mouse wheel still control the volume.
         volumeSlider.isHidden = isTwoRow && bounds.width < 420
+        hideChapterButtonsIfNeeded()
+    }
+
+    /// Only for files with chapters, and only where they leave enough room for the seek bar.
+    private func hideChapterButtonsIfNeeded() {
+        let hidden = !hasChapters || bounds.width < (isTwoRow ? 460 : 720)
+        for button in [previousChapterButton, nextChapterButton] where button.isHidden != hidden { button.isHidden = hidden }
     }
 
     /// One row: everything side by side. Two rows: time + seek bar + duration on top, buttons below.
     private func arrange(twoRows: Bool) {
         isTwoRow = twoRows
         for row in [topRow, bottomRow] { row.arrangedSubviews.forEach { row.removeArrangedSubview($0); $0.removeFromSuperview() } }
-        let buttons: [NSView] = [previousButton, playButton, nextButton]
+        let buttons: [NSView] = [previousButton, previousChapterButton, playButton, nextChapterButton, nextButton]
         let tools: [NSView] = [speedLabel, muteButton, volumeSlider, bookmarkButton, playlistButton, fullscreenButton]
         if twoRows {
             [timeLabel, seekBar, durationLabel].forEach(topRow.addArrangedSubview)
             (buttons + [rowSpacer] + tools).forEach(bottomRow.addArrangedSubview)
         } else {
             (buttons + [timeLabel, seekBar, durationLabel] + tools).forEach(topRow.addArrangedSubview)
-            topRow.setCustomSpacing(14, after: nextButton)
+            topRow.setCustomSpacing(10, after: nextButton)
             topRow.setCustomSpacing(14, after: durationLabel)
+        }
+        // The buttons' clickable squares touch, so there are no dead gaps between the icons.
+        for row in [topRow, bottomRow] {
+            for (view, next) in zip(row.arrangedSubviews, row.arrangedSubviews.dropFirst()) {
+                if view is BarButton, next is BarButton { row.setCustomSpacing(0, after: view) }
+                else if view is BarButton || next is BarButton, view !== nextButton { row.setCustomSpacing(4, after: view) }
+            }
         }
         bottomRow.isHidden = !twoRows
         invalidateIntrinsicContentSize()
@@ -144,6 +171,11 @@ final class ControlBar: NSView {
         seekBar.duration = state.duration
         seekBar.position = state.position
         seekBar.markers = state.bookmarkPositions
+        seekBar.chapters = state.chapters
+        if hasChapters == state.chapters.isEmpty {
+            hasChapters = !state.chapters.isEmpty
+            hideChapterButtonsIfNeeded()
+        }
         seekBar.showsHoverTime = !state.hasVideo || state.isStream
         seekBar.bufferedUntil = state.isStream ? state.bufferedUntil : 0
         if !volumeSlider.isHighlighted { volumeSlider.doubleValue = state.volume }
@@ -164,6 +196,8 @@ final class ControlBar: NSView {
     @objc private func playPressed() { onAction?(.playPause) }
     @objc private func previousPressed() { onAction?(.previousFile) }
     @objc private func nextPressed() { onAction?(.nextFile) }
+    @objc private func previousChapterPressed() { onAction?(.previousChapter) }
+    @objc private func nextChapterPressed() { onAction?(.nextChapter) }
     @objc private func mutePressed() { onAction?(.mute) }
     @objc private func bookmarksPressed() { onAction?(.showBookmarks) }
     @objc private func playlistPressed() { onAction?(.playlist) }
@@ -180,18 +214,8 @@ final class ControlBar: NSView {
         return image
     }
 
-    private static func button(_ symbol: String, _ tooltip: String) -> NSButton {
-        let button = NSButton(image: Self.symbol(symbol), target: nil, action: nil)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.imagePosition = .imageOnly
-        button.contentTintColor = .white
-        button.refusesFirstResponder = true
-        button.toolTip = tooltip
-        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        return button
+    private static func button(_ symbol: String, _ tooltip: String) -> BarButton {
+        BarButton(image: Self.symbol(symbol), tooltip: tooltip)
     }
 
     private static func label() -> NSTextField {

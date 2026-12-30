@@ -333,6 +333,44 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(file.fileName, "My Film.mp4")
     }
 
+    func testTrackLabels() {
+        XCTAssertEqual(MediaTrack(id: 1, title: "Dolby Atmos", language: "eng", codec: "truehd", channels: 8).label,
+                       "1: English — Dolby Atmos (Dolby TrueHD 7.1)")
+        XCTAssertEqual(MediaTrack(id: 2, language: "fas", codec: "subrip", isForced: true, isExternal: true).label,
+                       "2: Persian (SRT, forced, external)")
+        XCTAssertEqual(MediaTrack(id: 3, language: "und", codec: "DTS-HD MA", channels: 6).label, "3: Track 3 (DTS-HD MA 5.1)")
+        XCTAssertEqual(MediaTrack(id: 4).label, "4: Track 4")
+    }
+
+    func testChapters() {
+        XCTAssertTrue(ChapterList([.init(time: 0)]).isEmpty)
+        let list = ChapterList([.init(time: 0), .init(time: 100, title: "Interstellar"), .init(time: 200, title: "")])
+        XCTAssertEqual([0, 1, 2].map(list.name), ["Chapter 1", "2. Interstellar", "Chapter 3"])
+        XCTAssertEqual([0, 99.9, 150, 999].map { list.index(at: $0) }, [0, 1, 1, 2])
+        XCTAssertEqual(list.next(after: 50), 1)
+        XCTAssertNil(list.next(after: 201))
+        XCTAssertEqual([1, 50, 101, 150].map { list.previous(before: $0) }, [0, 0, 0, 1])
+        XCTAssertNil(ChapterList().index(at: 5))
+    }
+
+    func testBluRayFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disc = root.appendingPathComponent("Concert - 4K")
+        try FileManager.default.createDirectory(at: disc.appendingPathComponent("BDMV/STREAM"), withIntermediateDirectories: true)
+        for name in ["BDMV/index.bdmv", "BDMV/MovieObject.bdmv", "BDMV/STREAM/00001.m2ts", "extra.mkv"] {
+            try Data().write(to: disc.appendingPathComponent(name))
+        }
+        for path in ["", "BDMV", "BDMV/index.bdmv"] {
+            XCTAssertEqual(BluRayFolder.disc(at: disc.appendingPathComponent(path))?.path, disc.path, path)
+        }
+        XCTAssertEqual(BluRayFolder.disc(at: disc)?.mediaTitle, "Concert - 4K")
+        for url in [root, disc.appendingPathComponent("extra.mkv"), disc.appendingPathComponent("BDMV/STREAM/00001.m2ts")] {
+            XCTAssertNil(BluRayFolder.disc(at: url), url.path)
+        }
+        XCTAssertNil(BluRayFolder.disc(at: URL(string: "https://a.com/BDMV/index.bdmv")!))
+    }
+
     func testSpeedSteps() {
         // Label click: 1.0 → 1.25 → 1.5 → 1.75 → 2.0 → 1.0
         var speed = 1.0

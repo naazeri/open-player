@@ -61,6 +61,12 @@
   Arabic ي/ك in Persian subtitles are shown as ی/ک (can be turned off; Arabic subtitles stay as they are).
 - **Fast and efficient.** Built on [mpv](https://mpv.io) with VideoToolbox hardware decoding.
   Plays practically every format: MKV, MP4, AVI, WebM, HEVC, AV1, FLAC, and many more.
+- **Blu-ray folders.** Open the folder of a copied (unencrypted) Blu-ray or UHD Blu-ray, the one with
+  `BDMV` inside, and the main title plays.
+- **Chapters.** Marked on the seek bar, listed under **Playback → Chapters**, and reachable with their own
+  buttons and Shift+PageUp/PageDown.
+- **Audio and subtitle tracks.** Pick them by name under **Audio & Subtitles** or with a right-click, or load
+  an external audio or subtitle file.
 - **Backup.** Export settings, shortcuts, bookmarks and resume positions to one file and import
   them on another Mac.
 - **Automatic updates.** Open Player checks for a new version once a day, shows what changed, and
@@ -108,6 +114,8 @@ To make it your default player, select a video in Finder, press **⌘I**, choose
 | Audio track / audio sync | Alt+A / Shift+, Shift+. |
 | Window size 0.5× / 1× / 1.5× / 2× | 1 / 2 / 3 / 4 |
 | Stay on top / playback info | Ctrl+T / Tab |
+| Previous / next chapter | Shift+PageUp / Shift+PageDown |
+| Load external audio | Alt+Shift+O |
 | Open file / open folder / open URL / close | Ctrl+O, F3, ⌘O / F2 / Ctrl+U, ⌘U / F4 |
 | Settings / playlist | F5, ⌘, / F6 |
 | Save the current frame to the Desktop | Ctrl+E |

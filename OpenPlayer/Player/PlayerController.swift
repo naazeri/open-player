@@ -19,6 +19,7 @@ final class PlaybackState {
     var hasPrevious = false
     var hasNext = false
     var bookmarkPositions: [Double] = []
+    var chapters = ChapterList()
 }
 
 /// The current playlist (observed by the playlist panel).
@@ -209,8 +210,15 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
                 self.mpv.setFlag("pause", true)
             },
             toggle: { [weak self] in self?.togglePause() },
-            next: { [weak self] in self?.perform(.nextFile) },
-            previous: { [weak self] in self?.perform(.previousFile) },
+            // A concert or audiobook is often a single file: there the keys go through its chapters.
+            next: { [weak self] in
+                guard let self else { return }
+                self.perform(self.playlist.items.count == 1 && !self.state.chapters.isEmpty ? .nextChapter : .nextFile)
+            },
+            previous: { [weak self] in
+                guard let self else { return }
+                self.perform(self.playlist.items.count == 1 && !self.state.chapters.isEmpty ? .previousChapter : .previousFile)
+            },
             seek: { [weak self] time in self?.mpv.command(["seek", String(time), "absolute+exact"]) }
         ))
         video.onHoldStart = { [weak self] in
@@ -275,7 +283,9 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         }
 
         if urls.count == 1, let url = urls.first {
-            if isDirectory(url) {
+            if let disc = BluRayFolder.disc(at: url) {
+                setPlaylist([disc], play: 0, startAt: startAt)
+            } else if isDirectory(url) {
                 let items = FolderScanner.mediaFiles(in: url)
                 guard !items.isEmpty else { return showError("No video or audio files in “\(url.lastPathComponent)”.") }
                 setPlaylist(items, play: 0)
@@ -292,7 +302,9 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
         var items: [URL] = []
         for url in urls {
-            if isDirectory(url) {
+            if let disc = BluRayFolder.disc(at: url) {
+                items.append(disc)
+            } else if isDirectory(url) {
                 items += FolderScanner.mediaFiles(in: url)
             } else if url.isStream || MediaTypes.isMedia(url) {
                 items.append(url)
@@ -354,10 +366,11 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             if !url.isStream { self.windowController?.showOpeningHint(fileName: url.lastPathComponent) }
         }
         var command = ["loadfile", url.mediaKey, "replace"]
-        var options = start.map { ["start=\($0)"] } ?? []
+        var options = ["sid=auto"] // "Off" is meant for one file, not for every film after it
+        if let start { options.append("start=\(start)") }
         // After running dry, collect a few seconds first instead of stuttering along.
         if url.isStream { options.append("cache-pause-wait=3") }
-        if !options.isEmpty { command += ["-1", options.joined(separator: ",")] }
+        command += ["-1", options.joined(separator: ",")]
         if settings.value.persianSubtitleLetters { SubtitleLetterFix.install() }
         Signpost.event("loadfile")
         mpv.command(command)
@@ -371,6 +384,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         state.duration = 0
         state.isStream = url.isStream
         state.bufferedUntil = 0
+        state.chapters = ChapterList()
     }
 
     /// Window side of starting a file: title, markers, and bringing back a closed window.
@@ -564,7 +578,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
     private func updateBuffering() {
         // While opening (or reconnecting) that message stays until the file has loaded.
         guard !state.isIdle, openingWatchdog == nil, reconnectTimer == nil else { return }
-        windowController.setBusy(isOutOfData || (isSeeking && state.isStream) ? "Buffering…" : nil)
+        windowController.setBusy(isOutOfData || (isSeeking && (state.isStream || currentURL?.isDisc == true)) ? "Buffering…" : nil)
     }
 
     func mpvFileLoaded() {
@@ -575,6 +589,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         Signpost.event("fileLoaded")
         stopOpeningWatchdog()
         updateBuffering() // may already have started
+        state.chapters = readChapters()
         if let url = currentURL, settings.value.lastPlayedPath != url.mediaKey {
             settings.update { $0.lastPlayedPath = url.mediaKey }
         }
@@ -889,6 +904,8 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
 
         case .previousFile: playRelative(-1)
         case .nextFile: playRelative(1)
+        case .previousChapter: jumpToChapter(state.chapters.previous(before: state.position), none: "No previous chapter")
+        case .nextChapter: jumpToChapter(state.chapters.next(after: state.position), none: "No next chapter")
 
         case .addBookmark: addBookmark()
         case .showBookmarks: showBookmarkMenu()
@@ -898,15 +915,16 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             if windowController.isShowingUpNext { cancelUpNext() } else { windowController.exitFullscreen() }
 
         case .toggleSubtitles: if active { mpv.commandString("cycle sub-visibility") }
-        case .cycleSubtitle: if active { mpv.commandString("cycle sub") }
-        case .loadSubtitle: if active { promptLoadSubtitle() }
+        case .cycleSubtitle: if active { cycleTrack("sid", "sub") }
+        case .loadSubtitle: if active { promptLoadTrack(MediaTypes.subtitles, load: loadSubtitle) }
         case .subtitleDelayDown: if active { mpv.commandString("add sub-delay -0.5") }
         case .subtitleDelayUp: if active { mpv.commandString("add sub-delay 0.5") }
         case .subtitleDelayReset: if active { mpv.commandString("set sub-delay 0") }
         case .subtitleSizeUp: if active { mpv.commandString("add sub-scale 0.1") }
         case .subtitleSizeDown: if active { mpv.commandString("add sub-scale -0.1") }
 
-        case .cycleAudio: if active { mpv.commandString("cycle audio") }
+        case .loadAudio: if active { promptLoadTrack(MediaTypes.audio, load: loadAudio) }
+        case .cycleAudio: if active { cycleTrack("aid", "audio") }
         case .audioDelayDown: if active { mpv.commandString("add audio-delay -0.05") }
         case .audioDelayUp: if active { mpv.commandString("add audio-delay 0.05") }
         case .audioDelayReset: if active { mpv.commandString("set audio-delay 0") }
@@ -930,6 +948,66 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         }
     }
 
+    // MARK: Tracks and chapters
+
+    /// The current file's tracks of one type ("audio" or "sub").
+    func tracks(_ type: String) -> [MediaTrack] {
+        guard !state.isIdle else { return [] }
+        return (0..<Int(mpv.getInt("track-list/count") ?? 0)).compactMap { i in
+            func text(_ name: String) -> String? { mpv.getString("track-list/\(i)/\(name)") }
+            guard text("type") == type, let id = mpv.getInt("track-list/\(i)/id") else { return nil }
+            return MediaTrack(id: Int(id), isSelected: mpv.getFlag("track-list/\(i)/selected") ?? false,
+                              title: text("title"), language: text("lang"),
+                              // "DTS-HD MA" says more than "dts".
+                              codec: type == "audio" && text("codec") == "dts" ? text("codec-profile") ?? "dts" : text("codec"),
+                              channels: type == "audio" ? mpv.getInt("track-list/\(i)/demux-channel-count").map(Int.init) : nil,
+                              isForced: mpv.getFlag("track-list/\(i)/forced") ?? false,
+                              isExternal: mpv.getFlag("track-list/\(i)/external") ?? false)
+        }
+    }
+
+    /// `property` is "aid" or "sid"; no track turns it off.
+    func selectTrack(_ property: String, _ track: MediaTrack?) {
+        mpv.setString(property, track.map { String($0.id) } ?? "no")
+        if property == "sid", track != nil { mpv.setFlag("sub-visibility", true) }
+        // The ~30 s read ahead only hold the tracks that were on. For files mpv fetches the new one
+        // by itself, but not for discs: there it stayed silent until those 30 s had played.
+        if track?.isExternal == false, currentURL.map(\.isDisc) == true, let position = mpv.getDouble("time-pos") {
+            mpv.command(["seek", String(position), "absolute+exact"])
+        }
+        mpv.showText((property == "aid" ? "Audio: " : "Subtitles: ") + (track?.label ?? "Off"), durationMs: 2000)
+    }
+
+    /// The next audio track, or the next subtitle with "off" after the last one.
+    private func cycleTrack(_ property: String, _ type: String) {
+        let list = tracks(type)
+        guard !list.isEmpty else { return mpv.showText(type == "audio" ? "No audio tracks" : "No subtitles") }
+        let next = list.firstIndex(where: \.isSelected).map { $0 + 1 } ?? 0
+        if next < list.count { selectTrack(property, list[next]) }
+        else { selectTrack(property, type == "audio" ? list[0] : nil) }
+    }
+
+    private func readChapters() -> ChapterList {
+        ChapterList((0..<Int(mpv.getInt("chapter-list/count") ?? 0)).map { i in
+            .init(time: mpv.getDouble("chapter-list/\(i)/time") ?? 0, title: mpv.getString("chapter-list/\(i)/title"))
+        })
+    }
+
+    func jump(toChapter index: Int) {
+        let list = state.chapters
+        guard list.chapters.indices.contains(index) else { return }
+        state.position = list.chapters[index].time // pressing again right away continues from there
+        mpv.command(["seek", String(list.chapters[index].time), "absolute+exact"])
+        mpv.showText("\(list.name(index))  (\(index + 1)/\(list.chapters.count))", durationMs: 2000)
+        render()
+    }
+
+    private func jumpToChapter(_ index: Int?, none message: String) {
+        guard !state.isIdle else { return }
+        guard let index else { return mpv.showText(state.chapters.isEmpty ? "No chapters" : message) }
+        jump(toChapter: index)
+    }
+
     // MARK: Seek bar preview
 
     /// Moving: a fast keyframe frame. Resting for a moment: the exact frame.
@@ -941,7 +1019,7 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
             return
         }
         previewTime = time
-        windowController.showSeekPreview(time: TimeFormat.short(time, reference: state.duration), atSeekBarX: x,
+        windowController.showSeekPreview(time: windowController.controlBar.seekBar.hoverLabel(time), atSeekBarX: x,
                                          aspect: mpv.getDouble("video-params/aspect").map { CGFloat($0) })
         requestPreview(url: url, time: time, exact: false)
         previewRestTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
@@ -1214,15 +1292,20 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         }
     }
 
-    private func promptLoadSubtitle() {
+    private func promptLoadTrack(_ extensions: Set<String>, load: @escaping (URL) -> Void) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = MediaTypes.subtitles.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
         if let url = currentURL, !url.isStream { panel.directoryURL = url.deletingLastPathComponent() }
         if let window = windowController.window {
-            panel.beginSheetModal(for: window) { [weak self] response in
-                if response == .OK, let url = panel.url { self?.loadSubtitle(url) }
+            panel.beginSheetModal(for: window) { response in
+                if response == .OK, let url = panel.url { load(url) }
             }
         }
+    }
+
+    private func loadAudio(_ url: URL) {
+        let ok = mpv.command(["audio-add", url.mediaKey, "select"]) >= 0
+        mpv.showText(ok ? "Audio: \(url.mediaName)" : "Couldn't load \(url.mediaName)")
     }
 
     private func loadSubtitle(_ url: URL) {
@@ -1266,9 +1349,9 @@ final class PlayerController: NSObject, MPVPlayerDelegate {
         add(.showBookmarks)
         add(.playlist)
         menu.addItem(.separator())
-        add(.loadSubtitle, enabled: !state.isIdle)
-        add(.cycleSubtitle, enabled: !state.isIdle)
-        add(.cycleAudio, enabled: !state.isIdle)
+        menu.addItem(makeAudioTrackMenu())
+        menu.addItem(makeSubtitleTrackMenu())
+        if !state.chapters.isEmpty { menu.addItem(makeChapterMenu()) }
         menu.addItem(.separator())
         add(.toggleFullscreen, enabled: currentHasVideo)
         add(.stayOnTop)

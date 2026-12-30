@@ -44,6 +44,24 @@ public enum PlaylistScope: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A Blu-ray (or UHD Blu-ray) copied to a folder. It is played as one item: mpv picks the main
+/// title, while the many .m2ts files inside are only pieces of it.
+public enum BluRayFolder {
+    /// The disc's folder when `url` is one, or is the "BDMV" folder or a file directly in it.
+    public static func disc(at url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        let candidates = [url, url.deletingLastPathComponent(), url.deletingLastPathComponent().deletingLastPathComponent()]
+        for (depth, folder) in candidates.enumerated() {
+            // Only via the BDMV folder itself, so other files next to it still open normally.
+            guard depth == 0 || candidates[depth - 1].lastPathComponent == "BDMV" else { continue }
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent("BDMV/MovieObject.bdmv").path) {
+                return URL(fileURLWithPath: (folder.path as NSString).standardizingPath, isDirectory: true)
+            }
+        }
+        return nil
+    }
+}
+
 public enum FolderScanner {
     /// The playlist for an opened file: matching files from its folder, naturally sorted.
     /// The opened file is always included, even when its extension is unknown.

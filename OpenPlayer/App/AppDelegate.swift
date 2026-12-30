@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .removeDuplicates()
             .sink { [weak self] _ in
                 guard let self else { return }
-                DispatchQueue.main.async { NSApp.mainMenu = MainMenuBuilder.build(target: self, settings: self.settings.value) }
+                DispatchQueue.main.async { NSApp.mainMenu = MainMenuBuilder.build(target: self, settings: self.settings.value, player: self.player) }
             }
         player.showWindow()
         NSApp.activate(ignoringOtherApps: true)
